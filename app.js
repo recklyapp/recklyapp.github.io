@@ -603,6 +603,25 @@
       return Number.isFinite(v) && v > 0 && v <= MAX_AMOUNT ? [[String(x[0]), v]] : [];
     });
   }
+  // Cuota de manejo de una tarjeta: {monto, dia (1-31; 31 = último día), solo (solo en meses
+  // con compras), desde (último día ya revisado, AAAA-MM-DD)}.
+  function sanitizeManejo(x){
+    if(!x || typeof x !== 'object') return null;
+    const monto = safePositiveAmount(x.monto);
+    if(!monto) return null;
+    const dia = Math.round(Number(x.dia));
+    return { monto, dia: dia >= 1 && dia <= 31 ? dia : 1, solo: !!x.solo, desde: DIA_RE.test(x.desde || '') ? x.desde : dayKey(new Date()) };
+  }
+  // Abono de un pago a una compra. Las versiones anteriores guardaban solo el id (= la paga toda).
+  function sanitizeAbono(x){
+    if(typeof x === 'string'){ const id = cleanText(x, 40); return id ? { id, c: null } : null; }
+    if(!x || typeof x !== 'object') return null;
+    const id = cleanText(x.id, 40);
+    if(!id) return null;
+    const c = safePositiveAmount(x.c);
+    return { id, c: c || null };
+  }
+
   // ---------- Frecuencia de abono de intereses ----------
   // El interés se gana cada día sobre el saldo de ese día; según la frecuencia elegida se
   // abona (se suma al saldo) cada día, cada semana, cada quincena, cada mes, etc.
@@ -687,14 +706,18 @@
     const tarjetas = Array.isArray(raw.tarjetas) ? raw.tarjetas.slice(0,MAX_RECORDS).flatMap(t=>{
       const nombre = safeKey(t && t.nombre);
       if(!nombre) return [];
-      return [{id:cleanText(t.id,40) || uid(), nombre, cupoInicial:safeAmount(t.cupoInicial === undefined ? t.cupoActual : t.cupoInicial), incluirTotal:!!t.incluirTotal, emoji:safeEmoji(t.emoji), color:safeColor(t.color), oculto:!!t.oculto}];
+      return [{id:cleanText(t.id,40) || uid(), nombre, cupoInicial:safeAmount(t.cupoInicial === undefined ? t.cupoActual : t.cupoInicial), incluirTotal:!!t.incluirTotal, emoji:safeEmoji(t.emoji), color:safeColor(t.color), oculto:!!t.oculto, manejo:sanitizeManejo(t.manejo)}];
     }) : [];
     const movimientosTC = Array.isArray(raw.movimientosTC) ? raw.movimientosTC.slice(0,MAX_RECORDS).flatMap(m=>{
       const tarjeta = safeKey(m && m.tarjeta), monto = safePositiveAmount(m && m.monto);
       if(!tarjeta || !monto || !['Compra','Pago'].includes(m.tipo)) return [];
       return [{id:cleanText(m.id,40) || uid(), tipo:m.tipo, tarjeta, monto, descripcion:cleanText(m.descripcion), categoria:m.tipo === 'Compra' ? categoriaValida('Egreso', cleanText(m.categoria,60)) : '', cuentaRelacionada:safeKey(m.cuentaRelacionada) || null, groupId:cleanText(m.groupId,40) || null, fecha:safeDate(m.fecha), fechaLabel:cleanText(m.fechaLabel,20),
-        // Pago: compras que el usuario eligió pagar con él (ids).
-        compras: m.tipo === 'Pago' && Array.isArray(m.compras) ? m.compras.slice(0, 100).map(x=>cleanText(x,40)).filter(Boolean) : []}];
+        // Compra: número de cuotas y su interés E.A.; manejo = la registró Reckly (cuota de manejo).
+        cuotas: m.tipo === 'Compra' ? Math.min(120, Math.max(1, Math.round(Number(m.cuotas)) || 1)) : 1,
+        ea: m.tipo === 'Compra' ? Math.min(200, Math.max(0, safeAmount(m.ea))) : 0,
+        manejo: m.tipo === 'Compra' && !!m.manejo,
+        // Pago: compras que el usuario eligió pagar con él ({id, c: capital que abonó}; c null = toda).
+        compras: m.tipo === 'Pago' && Array.isArray(m.compras) ? m.compras.slice(0, 100).map(sanitizeAbono).filter(Boolean) : []}];
     }) : [];
     const planesCuotas = Array.isArray(raw.planesCuotas) ? raw.planesCuotas.slice(0,MAX_RECORDS).flatMap(p=>{
       const tarjeta = safeKey(p && p.tarjeta), cuenta = safeKey(p && p.cuenta), montoCuota = safePositiveAmount(p && p.montoCuota);
@@ -1555,7 +1578,7 @@
             <div class="mov-icon ${cls}">${m.tipo==='Pago'?'↑':'↓'}</div>
             <div class="mov-mid">
               <div class="mov-desc">${escapeHtml(m.descripcion) || m.tipo}</div>
-              <div class="mov-meta">${escapeHtml(m.tarjeta)} · ${escapeHtml(m.fechaLabel)}${m.categoria?' · '+escapeHtml(m.categoria):''}</div>
+              <div class="mov-meta">${escapeHtml(m.tarjeta)} · ${escapeHtml(m.fechaLabel)}${m.categoria?' · '+escapeHtml(m.categoria):''}${(m.cuotas||1)>1?' · '+m.cuotas+' cuotas':''}</div>
             </div>
             <div class="mov-amt ${cls} num">${sign+' '+numFmt(m.monto)}</div>
           </div></div>`;
@@ -2278,11 +2301,12 @@
     accrueInterest();
     const a = processAutomaticos();
     const b = processPlanesCuotas();
+    const cm = processManejo();
     render();
     renderGraficas();
     if(settings.tcActivado) renderGraficasTC();
     programarSync();
-    showToast((a||b) ? 'Se registraron movimientos programados ✅' : 'Ya está todo al día ✅');
+    showToast((a||b||cm) ? 'Se registraron movimientos programados ✅' : 'Ya está todo al día ✅');
     importarBandeja({forzar:true, silencioso:true});
   };
   document.getElementById('btnTC').onclick = ()=>{
@@ -3983,6 +4007,7 @@ function salida_(obj) {
     document.getElementById('inTarjetaCupo').value = '';
     selectedEmoji = ''; selectedColor = '';
     setSwitch('swIncluirTC', true);
+    ponerManejoForm(null);
     buildPickers({ reiniciar: true });
     toggleOverlay('overlayTarjeta', true);
   }
@@ -3997,17 +4022,57 @@ function salida_(obj) {
     document.getElementById('inTarjetaNombre').value = t.nombre;
     selectedEmoji = t.emoji || ''; selectedColor = t.color || '';
     setSwitch('swIncluirTC', t.incluirTotal);
+    ponerManejoForm(t.manejo);
     buildPickers({ reiniciar: true });
     toggleOverlay('overlayTarjeta', true);
   }
   document.getElementById('cancelTarjeta').onclick = ()=>toggleOverlay('overlayTarjeta', false);
   document.getElementById('swIncluirTC').onclick = ()=>setSwitch('swIncluirTC', !isOn('swIncluirTC'));
 
+  // --- Cuota de manejo en el formulario de la tarjeta ---
+  document.getElementById('inManejoDia').innerHTML = Array.from({length:31}, (_, i)=>i + 1)
+    .map(n=>`<option value="${n}">${n === 31 ? 'Último día del mes' : 'Día ' + n}</option>`).join('');
+  attachCurrencyInput(document.getElementById('inManejoMonto'));
+  function ponerManejoForm(mj){
+    setSwitch('swManejo', !!mj);
+    document.getElementById('manejoFields').style.display = mj ? 'block' : 'none';
+    document.getElementById('inManejoMonto').value = mj ? montoAInput(mj.monto) : '';
+    document.getElementById('inManejoDia').value = String(mj ? mj.dia : Math.min(new Date().getDate(), 28));
+    setSwitch('swManejoSolo', !!(mj && mj.solo));
+    actualizarNotaManejo();
+  }
+  function actualizarNotaManejo(){
+    const dia = Number(document.getElementById('inManejoDia').value) || 1;
+    const prox = proxAbonoReckly(dayKey(new Date()), 'mensual', dia, dayKey(new Date()));
+    document.getElementById('manejoNota').textContent = 'Ese día Reckly la registra como una compra de la tarjeta, para que la tengas presente al pagar. Próximo cobro: ' + fechaLargaDia(prox) + '.'
+      + (isOn('swManejoSolo') ? ' Si ese mes no hiciste compras con la tarjeta, no se registra.' : '');
+  }
+  document.getElementById('swManejo').onclick = ()=>{
+    const on = !isOn('swManejo');
+    setSwitch('swManejo', on);
+    document.getElementById('manejoFields').style.display = on ? 'block' : 'none';
+    actualizarNotaManejo();
+  };
+  document.getElementById('swManejoSolo').onclick = ()=>{ setSwitch('swManejoSolo', !isOn('swManejoSolo')); actualizarNotaManejo(); };
+  document.getElementById('inManejoDia').addEventListener('change', actualizarNotaManejo);
+  // Devuelve la configuración leída del formulario, null si no tiene, o false si falta el valor.
+  function leerManejoForm(anterior){
+    if(!isOn('swManejo')) return null;
+    const monto = currencyValue(document.getElementById('inManejoMonto'));
+    if(!monto || monto <= 0) return false;
+    const dia = Number(document.getElementById('inManejoDia').value) || 1;
+    // Empieza a contar desde hoy: no se cobran meses anteriores.
+    return { monto, dia, solo: isOn('swManejoSolo'), desde: anterior && anterior.desde ? anterior.desde : dayKey(new Date()) };
+  }
+
   document.getElementById('saveTarjeta').onclick = ()=>{
     const nombre = document.getElementById('inTarjetaNombre').value.trim();
     if(!nombre){ showToast('Escribe un nombre de tarjeta'); return; }
     if(safeKey(nombre) !== nombre){ showToast('Ese nombre de tarjeta no está permitido, usa otro'); return; }
     const incluirTotal = isOn('swIncluirTC');
+    const tAnterior = editingTarjetaId ? data.tarjetas.find(t=>t.id===editingTarjetaId) : null;
+    const manejo = leerManejoForm(tAnterior && tAnterior.manejo);
+    if(manejo === false){ showToast('Escribe el valor de la cuota de manejo'); return; }
 
     if(editingTarjetaId){
       const t = data.tarjetas.find(t=>t.id===editingTarjetaId);
@@ -4018,6 +4083,7 @@ function salida_(obj) {
       t.cupoInicial = currencyValue(document.getElementById('inTarjetaCupo'));
       t.incluirTotal = incluirTotal;
       t.emoji = selectedEmoji; t.color = selectedColor;
+      t.manejo = manejo;
       if(oldNombre !== nombre){
         data.movimientosTC.forEach(m=>{ if(m.tarjeta===oldNombre) m.tarjeta = nombre; });
         data.planesCuotas.forEach(p=>{ if(p.tarjeta===oldNombre) p.tarjeta = nombre; });
@@ -4028,7 +4094,7 @@ function salida_(obj) {
       const cupoInicial = currencyValue(document.getElementById('inTarjetaCupo'));
       data.tarjetas.push({
         id: uid(), nombre, cupoInicial, incluirTotal,
-        emoji: selectedEmoji, color: selectedColor, oculto: false
+        emoji: selectedEmoji, color: selectedColor, oculto: false, manejo
       });
     }
     save();
@@ -4108,7 +4174,7 @@ function salida_(obj) {
   // ---------- Movimientos de tarjetas de crédito ----------
   function registrarMovimientoTC(tipo, tarjeta, monto, descripcion, cuentaRelacionada, groupId, categoria, compras){
     const now = new Date();
-    const m = { id: uid(), tipo, tarjeta, monto, descripcion: descripcion||'', categoria: tipo === 'Compra' ? categoriaValida('Egreso', categoria) : '', cuentaRelacionada: cuentaRelacionada||null, groupId: groupId||null, fecha: now.toISOString(), fechaLabel: todayLabel(), compras: tipo === 'Pago' && Array.isArray(compras) ? compras.slice(0, 100) : [] };
+    const m = { id: uid(), tipo, tarjeta, monto, descripcion: descripcion||'', categoria: tipo === 'Compra' ? categoriaValida('Egreso', categoria) : '', cuentaRelacionada: cuentaRelacionada||null, groupId: groupId||null, fecha: now.toISOString(), fechaLabel: todayLabel(), cuotas: 1, ea: 0, manejo: false, compras: tipo === 'Pago' && Array.isArray(compras) ? compras.slice(0, 100) : [] };
     data.movimientosTC.push(m);
     save();
     encolarMovimientoSheet({ id: m.id, tipo: m.tipo, cuenta: 'TC: '+tarjeta, monto: m.monto,
@@ -4120,22 +4186,31 @@ function salida_(obj) {
   }
 
   // ---------- Compras por pagar de una tarjeta ----------
-  // Una compra queda pagada si un pago la eligió en la lista. Los pagos hechos solo por
+  // Cada pago puede abonar capital a compras elegidas en la lista. Los pagos hechos solo por
   // monto (y lo que sobre de un pago con compras elegidas) cubren las compras más antiguas
   // primero, así las compras de antes de esta función no aparecen como pendientes.
-  // Las compras a cuotas automáticas no entran: se pagan solas con su plan.
+  // Las compras con pago automático de cuotas no entran: se pagan solas con su plan.
+  // Una compra a cuotas libera monto/cuotas de capital por cuota; el interés es aparte.
+  function tasaMensual(ea){ return ea > 0 ? Math.pow(1 + ea / 100, 1 / 12) - 1 : 0; }
   function comprasPendientes(tarjeta){
     const movs = data.movimientosTC.filter(m=>m.tarjeta === tarjeta);
     const conPlan = new Set(data.planesCuotas.filter(p=>p.tarjeta === tarjeta && p.compraId).map(p=>p.compraId));
     const compras = movs.filter(m=>m.tipo === 'Compra' && !conPlan.has(m.id));
     const porId = new Map(compras.map(m=>[m.id, m]));
-    const elegidas = new Set();
+    const pagado = new Map(); // capital ya abonado a cada compra
     let bolsa = 0;
     movs.filter(m=>m.tipo === 'Pago').forEach(pg=>{
-      const ids = (pg.compras || []).filter(id=>porId.has(id) && !elegidas.has(id));
-      const cubierto = ids.reduce((a, id)=>a + porId.get(id).monto, 0);
-      ids.forEach(id=>elegidas.add(id));
-      bolsa += Math.max(0, pg.monto - cubierto);
+      let usado = 0;
+      (pg.compras || []).forEach(a=>{
+        const c = porId.get(a.id);
+        if(!c) return;
+        const ya = pagado.get(c.id) || 0;
+        const abono = Math.min(c.monto - ya, a.c === null || a.c === undefined ? c.monto : a.c);
+        if(abono <= 0) return;
+        pagado.set(c.id, ya + abono);
+        usado += abono;
+      });
+      bolsa += Math.max(0, pg.monto - usado);
     });
     // Lo que las cuotas automáticas ya pagaron no cubre compras sueltas.
     data.planesCuotas.filter(p=>p.tarjeta === tarjeta).forEach(p=>{
@@ -4145,70 +4220,124 @@ function salida_(obj) {
     });
     bolsa = Math.max(0, redondear2(bolsa));
     const pendientes = [];
-    compras.filter(m=>!elegidas.has(m.id))
-      .sort((a, b)=>new Date(a.fecha) - new Date(b.fecha))
-      .forEach(m=>{
-        if(bolsa >= m.monto - 0.005){ bolsa = redondear2(bolsa - m.monto); return; }
-        pendientes.push({ m, falta: redondear2(m.monto - bolsa) });
-        bolsa = 0;
-      });
+    compras.slice().sort((a, b)=>new Date(a.fecha) - new Date(b.fecha)).forEach(m=>{
+      let falta = redondear2(m.monto - (pagado.get(m.id) || 0));
+      if(falta <= 0.005) return;
+      const cubre = Math.min(bolsa, falta);
+      falta = redondear2(falta - cubre);
+      bolsa = redondear2(bolsa - cubre);
+      if(falta <= 0.005) return;
+      const cuotas = m.cuotas || 1;
+      const capCuota = m.monto / cuotas;
+      const pagadas = Math.min(cuotas - 1, Math.floor((m.monto - falta + 0.005) / capCuota));
+      pendientes.push({ m, falta, cuotas, capCuota, pagadas,
+        cuotaValor: calcularCuotaFija(m.monto, cuotas, m.ea || 0) });
+    });
     return pendientes.reverse().slice(0, 100); // las más recientes primero
   }
+  // Lo que se paga de una compra según el modo: una cuota (capital + su interés) o todo lo que falta.
+  function abonoDe(x, modo){
+    if(x.cuotas > 1 && modo !== 'total'){
+      const c = redondear2(Math.min(x.capCuota, x.falta));
+      const interes = (x.m.ea || 0) > 0 ? redondear2((x.cuotaValor - x.capCuota) * (c / x.capCuota)) : 0;
+      return { c, pagar: redondear2(c + interes), interes };
+    }
+    // Total: lo que falta de capital más el interés del mes en curso.
+    const interes = x.cuotas > 1 ? redondear2(x.falta * tasaMensual(x.m.ea || 0)) : 0;
+    return { c: x.falta, pagar: redondear2(x.falta + interes), interes };
+  }
 
-  const pendSel = new Map(); // id de compra → monto que se paga de ella
+  const pendSel = new Map(); // id de compra → 'cuota' | 'total'
+  let pendLista = [];
+  function sumaPendSel(){
+    let pagar = 0, capital = 0, interes = 0;
+    pendLista.forEach(x=>{
+      if(!pendSel.has(x.m.id)) return;
+      const a = abonoDe(x, pendSel.get(x.m.id));
+      pagar += a.pagar; capital += a.c; interes += a.interes;
+    });
+    return { pagar: redondear2(pagar), capital: redondear2(capital), interes: redondear2(interes) };
+  }
+  function ponerMontoPend(){
+    const s = sumaPendSel();
+    // Con centavos se muestran siempre los dos decimales ($ 1.221.705,10).
+    document.getElementById('inMovTCMonto').value = s.pagar <= 0 ? ''
+      : Number.isInteger(s.pagar) ? montoAInput(s.pagar) : formatearMonto(s.pagar.toFixed(2).replace('.', ','));
+  }
   function pintarComprasPendientes(){
     const field = document.getElementById('fieldComprasPend');
-    if(tcTipoSel !== 'Pago'){ field.style.display = 'none'; pendSel.clear(); return; }
+    if(tcTipoSel !== 'Pago'){ field.style.display = 'none'; pendSel.clear(); pendLista = []; return; }
     const tarjeta = document.getElementById('inMovTCTarjeta').value;
-    const lista = tarjeta ? comprasPendientes(tarjeta) : [];
+    pendLista = tarjeta ? comprasPendientes(tarjeta) : [];
     // Si cambió la tarjeta, se olvidan las compras elegidas de la otra.
-    const ids = new Set(lista.map(x=>x.m.id));
+    const ids = new Set(pendLista.map(x=>x.m.id));
     [...pendSel.keys()].forEach(id=>{ if(!ids.has(id)) pendSel.delete(id); });
     field.style.display = 'block';
     const box = document.getElementById('pendLista');
     box.textContent = '';
-    if(!lista.length){
-      box.innerHTML = '<div class="pend-vacio">Esta tarjeta no tiene compras por pagar. Puedes registrar el pago escribiendo el monto.</div>';
-      pintarResumenPend();
-      return;
-    }
-    lista.forEach(({ m, falta })=>{
-      const b = document.createElement('button');
-      b.type = 'button';
-      b.className = 'pend-item' + (pendSel.has(m.id) ? ' sel' : '');
-      b.setAttribute('aria-pressed', pendSel.has(m.id) ? 'true' : 'false');
+    box.style.display = pendLista.length ? '' : 'none';
+    pendLista.forEach(x=>{
+      const m = x.m;
+      const sel = pendSel.has(m.id);
+      const modo = pendSel.get(m.id) || 'cuota';
+      const row = document.createElement('div');
+      row.className = 'pend-row' + (sel ? ' sel' : '');
+      row.setAttribute('role', 'checkbox');
+      row.setAttribute('aria-checked', sel ? 'true' : 'false');
+      row.tabIndex = 0;
       const cat = CATEGORIAS_EGRESO.find(c=>c.v === m.categoria);
-      b.innerHTML = `<div class="pi-top"><span>${cat ? cat.e : '🧾'}</span><span>${escapeHtml(m.fechaLabel || dayKey(m.fecha))}</span></div>
-        <div class="pi-desc">${escapeHtml(m.descripcion) || 'Compra'}</div>
-        <div class="pi-monto">${fmt(falta)}</div>
-        ${falta < m.monto - 0.005 ? `<div class="pi-parcial">de ${fmt(m.monto)} · abonada</div>` : ''}
-        <span class="pi-check">${pendSel.has(m.id) ? '✓' : ''}</span>`;
-      b.onclick = ()=>{
-        if(pendSel.has(m.id)) pendSel.delete(m.id); else pendSel.set(m.id, falta);
+      let meta = escapeHtml(m.fechaLabel || dayKey(m.fecha));
+      if(x.cuotas > 1) meta += ' · Cuota ' + (x.pagadas + 1) + ' de ' + x.cuotas + ((m.ea || 0) > 0 ? ' · ' + escapeHtml(mostrarTasa(m.ea)) + '% E.A.' : '');
+      else if(x.falta < m.monto - 0.005) meta += ' · abonada, de ' + fmt(m.monto);
+      const cuota = abonoDe(x, 'cuota'), total = abonoDe(x, 'total');
+      const mostrado = x.cuotas > 1 ? (sel ? abonoDe(x, modo).pagar : cuota.pagar) : x.falta;
+      const variasCuotas = x.cuotas > 1 && x.falta > x.capCuota + 0.005;
+      row.innerHTML = `<span class="pend-check" aria-hidden="true">${sel ? '✓' : ''}</span>
+        <div class="pend-mid">
+          <div class="pend-desc">${cat ? cat.e + ' ' : ''}${escapeHtml(m.descripcion) || 'Compra'}</div>
+          <div class="pend-meta">${meta}</div>
+          ${sel && variasCuotas ? `<div class="pend-modo">
+            <button type="button" data-modo="cuota" class="${modo === 'cuota' ? 'on' : ''}">Cuota ${fmt(cuota.pagar)}</button>
+            <button type="button" data-modo="total" class="${modo === 'total' ? 'on' : ''}">Total ${fmt(total.pagar)}</button>
+          </div>` : ''}
+        </div>
+        <div class="pend-monto">${fmt(mostrado)}${x.cuotas > 1 ? `<small>${sel && modo === 'total' ? 'todo lo que falta' : 'esta cuota'}</small>` : ''}</div>`;
+      const alternar = ()=>{
+        if(pendSel.has(m.id)) pendSel.delete(m.id); else pendSel.set(m.id, 'cuota');
+        ponerMontoPend();
         pintarComprasPendientes();
-        // El monto se llena con la suma de lo elegido (se puede corregir a mano después).
-        const suma = redondear2([...pendSel.values()].reduce((a, v)=>a + v, 0));
-        const inM = document.getElementById('inMovTCMonto');
-        inM.value = montoAInput(suma);
-        pintarResumenPend();
       };
-      box.appendChild(b);
+      row.onclick = alternar;
+      row.onkeydown = e=>{ if(e.key === ' ' || e.key === 'Enter'){ e.preventDefault(); alternar(); } };
+      row.querySelectorAll('.pend-modo button').forEach(b=>{
+        b.onclick = e=>{
+          e.stopPropagation();
+          pendSel.set(m.id, b.dataset.modo);
+          ponerMontoPend();
+          pintarComprasPendientes();
+        };
+      });
+      box.appendChild(row);
     });
     pintarResumenPend();
   }
   function pintarResumenPend(){
     const res = document.getElementById('pendResumen');
     res.textContent = '';
-    const n = pendSel.size;
     const txt = document.createElement('span');
-    if(!n){
-      txt.textContent = document.getElementById('pendLista').querySelector('.pend-item') ? 'Toca las compras que vas a pagar, o escribe el monto.' : '';
+    if(!pendLista.length){
+      txt.textContent = 'Esta tarjeta no tiene compras por pagar. Escribe el monto del pago.';
       res.appendChild(txt);
       return;
     }
-    const suma = redondear2([...pendSel.values()].reduce((a, v)=>a + v, 0));
-    const escrito = currencyValue(document.getElementById('inMovTCMonto'));
-    txt.textContent = (n === 1 ? '1 compra' : n + ' compras') + ' · ' + fmt(suma) + (escrito && Math.abs(escrito - suma) > 0.005 ? ' · el monto escrito es distinto' : '');
+    const n = pendSel.size;
+    if(!n){
+      txt.textContent = 'Toca las compras que vas a pagar, o escribe el monto.';
+      res.appendChild(txt);
+      return;
+    }
+    const s = sumaPendSel();
+    txt.textContent = (n === 1 ? '1 compra' : n + ' compras') + ' · ' + fmt(s.pagar) + (s.interes > 0 ? ' (incluye ' + fmt(s.interes) + ' de interés)' : '');
     const quitar = document.createElement('button');
     quitar.type = 'button';
     quitar.textContent = 'Quitar selección';
@@ -4216,15 +4345,58 @@ function salida_(obj) {
     res.append(txt, quitar);
   }
   document.getElementById('inMovTCTarjeta').addEventListener('change', pintarComprasPendientes);
-  document.getElementById('inMovTCMonto').addEventListener('input', pintarResumenPend);
+  // Si el monto escrito ya no es la suma de las compras elegidas, se quita la selección.
+  document.getElementById('inMovTCMonto').addEventListener('input', ()=>{
+    if(!pendSel.size) return;
+    if(Math.abs(currencyValue(document.getElementById('inMovTCMonto')) - sumaPendSel().pagar) > 0.005){
+      pendSel.clear();
+      pintarComprasPendientes();
+    }
+  });
+
+  // ---------- Cuota de manejo ----------
+  // El día del cobro se registra como una compra de la tarjeta (queda por pagar en la lista).
+  // Con "solo en meses con compras", se cobra solo si hubo compras desde el cobro anterior.
+  function processManejo(){
+    const hoy = dayKey(new Date());
+    const avisos = [];
+    let cambio = false;
+    data.tarjetas.forEach(t=>{
+      const mj = t.manejo;
+      if(!mj) return;
+      let desde = mj.desde, vueltas = 0;
+      while(vueltas++ < 24){
+        const cobro = proxAbonoReckly(desde, 'mensual', mj.dia, desde);
+        if(cobro > hoy) break;
+        const huboCompras = data.movimientosTC.some(m=>m.tarjeta === t.nombre && m.tipo === 'Compra' && !m.manejo
+          && dayKey(m.fecha) > desde && dayKey(m.fecha) <= cobro);
+        if(!mj.solo || huboCompras){
+          const [y, mo, d] = cobro.split('-').map(Number);
+          const f = new Date(y, mo - 1, d, 8, 0, 0);
+          const m = { id: uid(), tipo: 'Compra', tarjeta: t.nombre, monto: mj.monto, descripcion: 'Cuota de manejo',
+            categoria: 'Deudas', cuentaRelacionada: null, groupId: null, fecha: f.toISOString(),
+            fechaLabel: f.toLocaleDateString('es-CO', {day:'2-digit', month:'short'}), cuotas: 1, ea: 0, manejo: true, compras: [] };
+          data.movimientosTC.push(m);
+          encolarMovimientoTCSheet(m);
+          avisos.push(t.nombre);
+        }
+        desde = cobro;
+        cambio = true;
+      }
+      mj.desde = desde;
+    });
+    if(cambio){ save(); programarSync(); }
+    if(avisos.length) setTimeout(()=>showToast('💳 Se registró la cuota de manejo de ' + [...new Set(avisos)].join(', ') + ': ya aparece por pagar'), 1200);
+    return avisos.length > 0;
+  }
 
   function actualizarCuotaPreview(){
     const monto = currencyValue(document.getElementById('inMovTCMonto'));
-    const cuotas = parseInt(document.getElementById('inCompraCuotas').value || '0', 10);
+    const cuotas = cuotasCompra();
     const conInteres = isOn('swCompraInteres');
     const ea = tasaValue(document.getElementById('inCompraEA'));
     const prev = document.getElementById('cuotaPreview');
-    if(!monto || !cuotas || cuotas<1 || cuotas>120){ prev.textContent = ''; return; }
+    if(!monto || !Number.isFinite(cuotas) || cuotas < 2){ prev.textContent = ''; return; }
     const valorCuota = calcularCuotaFija(monto, cuotas, conInteres ? ea : 0);
     const intereses = valorCuota*cuotas - monto;
     prev.textContent = `Cada cuota quedaría en ${fmt(valorCuota)} × ${cuotas} = ${fmt(valorCuota*cuotas)} en total`
@@ -4242,6 +4414,8 @@ function salida_(obj) {
     document.getElementById('inMovTCCategoria').value = '';
     document.getElementById('fieldCategoriaTC').style.display = 'block';
     document.getElementById('fieldPagoCuenta').style.display = 'none';
+    document.getElementById('compraCuotasBlock').style.display = 'block';
+    document.getElementById('compraInteresBlock').style.display = 'none';
     document.getElementById('compraProgramarBlock').style.display = data.cuentas.length ? 'block' : 'none';
     setSwitch('swProgramarCompra', false);
     document.getElementById('programarCompraFields').style.display = 'none';
@@ -4263,6 +4437,7 @@ function salida_(obj) {
     document.getElementById('tcTipoPago').classList.remove('sel','in');
     document.getElementById('fieldPagoCuenta').style.display = 'none';
     document.getElementById('fieldCategoriaTC').style.display = 'block';
+    document.getElementById('compraCuotasBlock').style.display = 'block';
     document.getElementById('compraProgramarBlock').style.display = data.cuentas.length ? 'block' : 'none';
     pintarComprasPendientes();
   };
@@ -4270,7 +4445,7 @@ function salida_(obj) {
     tcTipoSel = 'Pago';
     document.getElementById('tcTipoPago').classList.add('sel','in');
     document.getElementById('tcTipoCompra').classList.remove('sel','out');
-    document.getElementById('compraProgramarBlock').style.display = 'none';
+    document.getElementById('compraCuotasBlock').style.display = 'none';
     document.getElementById('fieldCategoriaTC').style.display = 'none'; // los pagos no tienen categoría
     document.getElementById('fieldPagoCuenta').style.display = data.cuentas.length ? 'block' : 'none';
     if(!data.cuentas.length) showToast('Necesitas al menos una cuenta creada para registrar un pago');
@@ -4287,9 +4462,26 @@ function salida_(obj) {
     document.getElementById('fieldCompraEA').style.display = on ? 'block' : 'none';
     actualizarCuotaPreview();
   };
-  ['inMovTCMonto','inCompraCuotas','inCompraEA'].forEach(id=>{
+  ['inMovTCMonto','inCompraEA'].forEach(id=>{
     document.getElementById(id).addEventListener('input', actualizarCuotaPreview);
   });
+
+  // Número de cuotas de la compra (1 si está vacío). NaN si no es válido.
+  function cuotasCompra(){
+    const v = document.getElementById('inCompraCuotas').value.trim();
+    if(!v) return 1;
+    const n = Number(v);
+    return Number.isInteger(n) && n >= 1 && n <= 120 ? n : NaN;
+  }
+  // Con más de una cuota se puede indicar el interés; con una sola no aplica.
+  function pintarBloqueCuotas(){
+    const n = cuotasCompra();
+    const varias = n > 1;
+    document.getElementById('compraInteresBlock').style.display = varias ? 'block' : 'none';
+    if(!varias){ setSwitch('swCompraInteres', false); document.getElementById('fieldCompraEA').style.display = 'none'; }
+    actualizarCuotaPreview();
+  }
+  document.getElementById('inCompraCuotas').addEventListener('input', pintarBloqueCuotas);
 
   document.getElementById('saveMovTC').onclick = ()=>{
     const tarjeta = document.getElementById('inMovTCTarjeta').value;
@@ -4307,15 +4499,28 @@ function salida_(obj) {
       }
       const linkId = uid();
       // Compras elegidas en la lista (solo las que siguen pendientes en esta tarjeta).
-      const vigentes = new Map(comprasPendientes(tarjeta).map(x=>[x.m.id, x.m]));
-      const compras = [...pendSel.keys()].filter(id=>vigentes.has(id));
-      const desc = descripcion || (compras.length ? ('Pago de ' + compras.map(id=>vigentes.get(id).descripcion || 'compra').join(', ')).slice(0, 200) : '');
-      registrarMovimiento('Egreso', cuentaPago, monto, 'Pago tarjeta ' + tarjeta + (desc ? ' · '+desc : ''), linkId);
-      registrarMovimientoTC('Pago', tarjeta, monto, desc, cuentaPago, linkId, '', compras);
+      pendLista = comprasPendientes(tarjeta);
+      const elegidas = pendLista.filter(x=>pendSel.has(x.m.id));
+      const abonos = elegidas.map(x=>({ x, a: abonoDe(x, pendSel.get(x.m.id)) }));
+      const s = sumaPendSel();
+      // Con compras elegidas el monto es su suma (si se cambió, la selección ya se quitó).
+      const usarSeleccion = abonos.length && Math.abs(s.pagar - monto) <= 0.005;
+      const compras = usarSeleccion ? abonos.map(({ x, a })=>({ id: x.m.id, c: a.c })) : [];
+      // A la tarjeta solo vuelve el capital (libera cupo); el interés sale de la cuenta.
+      const interes = usarSeleccion ? s.interes : 0;
+      const alaTarjeta = redondear2(monto - interes);
+      const nombres = usarSeleccion ? abonos.map(({ x, a })=>{
+        const n = x.m.descripcion || 'compra';
+        if(x.cuotas <= 1) return n;
+        return a.c >= x.falta - 0.005 ? n + ' (total)' : n + ' (cuota ' + (x.pagadas + 1) + '/' + x.cuotas + ')';
+      }) : [];
+      const desc = descripcion || (nombres.length ? ('Pago de ' + nombres.join(', ')).slice(0, 200) : '');
+      registrarMovimiento('Egreso', cuentaPago, monto, 'Pago tarjeta ' + tarjeta + (desc ? ' · '+desc : '') + (interes > 0 ? ' (incluye ' + fmt(interes) + ' de interés)' : ''), linkId);
+      registrarMovimientoTC('Pago', tarjeta, alaTarjeta, desc, cuentaPago, linkId, '', compras);
       pendSel.clear();
       toggleOverlay('overlayMovTC', false);
       showToast(compras.length
-        ? 'Pago registrado: ' + (compras.length === 1 ? '1 compra pagada' : compras.length + ' compras pagadas') + ' y descontado de ' + cuentaPago
+        ? 'Pago registrado: ' + (compras.length === 1 ? '1 compra' : compras.length + ' compras') + ' abonada' + (compras.length === 1 ? '' : 's') + ' y descontado de ' + cuentaPago
         : 'Pago registrado: cupo liberado y descontado de ' + cuentaPago);
       return;
     }
@@ -4325,46 +4530,44 @@ function salida_(obj) {
       showToast('No hay cupo suficiente en '+tarjeta+' (disponible: '+fmt(cupoDisponible(tarjeta))+')');
       return;
     }
+    const cuotas = cuotasCompra();
+    if(!Number.isFinite(cuotas)){ showToast('El número de cuotas debe estar entre 1 y 120'); return; }
+    const conInteres = cuotas > 1 && isOn('swCompraInteres');
+    const ea = conInteres ? tasaValue(document.getElementById('inCompraEA')) : 0;
+    if(conInteres && (!isFinite(ea) || ea<=0 || ea>200)){ showToast('Escribe la tasa E.A. de las cuotas (entre 0% y 200%)'); return; }
     // Se valida la programación ANTES de guardar la compra: antes la compra se
     // guardaba aunque las cuotas estuvieran mal, y al corregir y reintentar quedaba duplicada.
     const programar = isOn('swProgramarCompra');
     let plan = null;
     if(programar){
-      const cuotas = parseInt(document.getElementById('inCompraCuotas').value || '0', 10);
       const fechaVal = document.getElementById('inCompraFecha').value;
       const cuentaCuotas = document.getElementById('inCompraCuenta').value;
-      const conInteres = isOn('swCompraInteres');
-      const ea = tasaValue(document.getElementById('inCompraEA'));
-      if(!cuotas || !isFinite(cuotas) || cuotas<1 || cuotas>120){ showToast('El número de cuotas debe estar entre 1 y 120'); return; }
-      if(conInteres && (!isFinite(ea) || ea<0 || ea>200)){ showToast('La tasa E.A. no es válida (debe estar entre 0% y 200%)'); return; }
       if(!fechaVal || !Number.isFinite(new Date(fechaVal).getTime())){ showToast('Falta la fecha del primer pago para programarlo'); return; }
       if(!cuentaCuotas || !data.cuentas.some(c=>c.nombre===cuentaCuotas)){ showToast('Falta la cuenta que pagará las cuotas'); return; }
-      const eaFinal = conInteres ? ea : 0;
       const inicio = new Date(fechaVal).toISOString();
       plan = {
         id: uid(), tarjeta, cuenta: cuentaCuotas, cuotasTotal: cuotas, cuotasPagadas: 0,
-        montoCuota: calcularCuotaFija(monto, cuotas, eaFinal),
+        montoCuota: calcularCuotaFija(monto, cuotas, ea),
         capitalCuota: monto / cuotas, // solo el capital libera cupo en la tarjeta
-        descripcion, interesEA: eaFinal,
+        descripcion, interesEA: ea,
         inicio, proxima: inicio, activo: true
       };
     }
 
     const compra = registrarMovimientoTC('Compra', tarjeta, monto, descripcion, null, null, document.getElementById('inMovTCCategoria').value);
+    compra.cuotas = cuotas;
+    compra.ea = ea;
     // Se liga el plan a su compra: si la compra se elimina, también se cancelan sus cuotas.
-    if(plan) plan.compraId = compra.id;
-
     if(plan){
-      const cuotas = plan.cuotasTotal;
+      plan.compraId = compra.id;
       data.planesCuotas.push(plan);
-      save();
-      showToast('Compra guardada y pago automático programado a '+cuotas+' cuotas');
-    } else {
-      showToast('Compra registrada');
     }
+    save();
+    render();
+    showToast(plan ? 'Compra guardada y pago automático programado a ' + cuotas + ' cuota' + (cuotas === 1 ? '' : 's')
+      : cuotas > 1 ? 'Compra registrada a ' + cuotas + ' cuotas de ' + fmt(calcularCuotaFija(monto, cuotas, ea)) : 'Compra registrada');
     toggleOverlay('overlayMovTC', false);
   };
-
   // ---------- Eliminar movimientos (cuentas y tarjetas) ----------
   // El saldo de cada cuenta y el cupo de cada tarjeta se calculan sumando sus
   // movimientos, así que al borrar uno el saldo se corrige solo.
@@ -4437,7 +4640,9 @@ function salida_(obj) {
       ['Descripción', m.descripcion || ''],
       ['Cuenta origen', m.cuentaRelacionada || ''],
       ['Compras pagadas', origen === 'tc' && m.tipo === 'Pago' && m.compras && m.compras.length
-        ? m.compras.map(id=>{ const c = data.movimientosTC.find(x=>x.id === id); return c ? (c.descripcion || 'Compra') + ' (' + fmt(c.monto) + ')' : null; }).filter(Boolean).join(', ') : '']
+        ? m.compras.map(a=>{ const c = data.movimientosTC.find(x=>x.id === a.id); return c ? (c.descripcion || 'Compra') + ' (' + fmt(a.c || c.monto) + ')' : null; }).filter(Boolean).join(', ') : ''],
+      ['Cuotas', origen === 'tc' && m.tipo === 'Compra' && (m.cuotas || 1) > 1
+        ? m.cuotas + ' cuotas de ' + fmt(calcularCuotaFija(m.monto, m.cuotas, m.ea || 0)) + ((m.ea || 0) > 0 ? ' · ' + mostrarTasa(m.ea) + '% E.A.' : ' · sin interés') : '']
     ].filter(f=>f[1]);
     const box = document.getElementById('detFilas');
     box.textContent = '';
@@ -4551,7 +4756,7 @@ function salida_(obj) {
     const viejo = m.id;
     m.id = uid();
     data.planesCuotas.forEach(p=>{ if(p.compraId === viejo) p.compraId = m.id; });
-    data.movimientosTC.forEach(x=>{ if(x.tipo === 'Pago' && x.compras && x.compras.includes(viejo)) x.compras = x.compras.map(c=>c === viejo ? m.id : c); });
+    data.movimientosTC.forEach(x=>{ if(x.tipo === 'Pago' && x.compras) x.compras.forEach(a=>{ if(a.id === viejo) a.id = m.id; }); });
     quitarDeSheet(viejo);
     if(esTC) encolarMovimientoTCSheet(m); else encolarMovimientoSheet(m);
   }
@@ -5898,6 +6103,7 @@ function salida_(obj) {
   accrueInterest();
   const huboAutomaticos = processAutomaticos();
   const huboCuotas = processPlanesCuotas();
+  processManejo();
   buildPickers({ reiniciar: true });
   render();
   updatePagerVisibility();
