@@ -91,7 +91,7 @@
   }
 
   let data = { cuentas: [], movimientos: [], tarjetas: [], movimientosTC: [], planesCuotas: [] };
-  let settings = { clientId: '', sheetId: '', ocultar: false, columnMap: {}, tcActivado: undefined, reporteDia: 1, reporteFrec: 'mensual', reporteVisto: '', reportePendiente: '' };
+  let settings = { clientId: '', sheetId: '', ocultar: false, columnMap: {}, tcActivado: undefined, reporteDia: 1, reporteFrec: 'mensual', tema: 'sistema', reporteVisto: '', reportePendiente: '' };
   let tipoSel = 'Ingreso';
   let editingCuentaId = null;
   let editingTarjetaId = null;
@@ -747,7 +747,7 @@
   // "__proto__"/"constructor"/"prototype" ni claves desconocidas — evita
   // contaminación del prototipo si algún día esta clave se escribe desde
   // fuera del propio código (defensa en profundidad).
-  const SETTINGS_ALLOWED_KEYS = ['bandejaPorAutorizar','rendHash','clientId','sheetId','ocultar','ocultarTC','ocultarGraficas','ocultarGraficasTC','columnMap','tcActivado','gridMov','gridSaldos','estiloVersion','syncActivo','saldosHeaderDirty','atajoUrl','atajoClave','atajoCuentasHash','gridResumen','atajoScriptId','atajoDeploymentId','atajoLigada','reporteDia','reporteFrec','reporteVisto','reportePendiente','reporteUltimo'];
+  const SETTINGS_ALLOWED_KEYS = ['tema','bandejaPorAutorizar','rendHash','clientId','sheetId','ocultar','ocultarTC','ocultarGraficas','ocultarGraficasTC','columnMap','tcActivado','gridMov','gridSaldos','estiloVersion','syncActivo','saldosHeaderDirty','atajoUrl','atajoClave','atajoCuentasHash','gridResumen','atajoScriptId','atajoDeploymentId','atajoLigada','reporteDia','reporteFrec','reporteVisto','reportePendiente','reporteUltimo'];
   const SHEET_ID_RE = /^[A-Za-z0-9_-]{20,100}$/;
   function safeMergeSettings(target, parsed){
     if(!parsed || typeof parsed !== 'object') return target;
@@ -782,6 +782,7 @@
     // Reporte mensual: día 1 por defecto (0 = desactivado).
     target.reporteDia = Number.isInteger(target.reporteDia) && target.reporteDia >= 0 && target.reporteDia <= 31 ? target.reporteDia : 1;
     target.reporteFrec = target.reporteFrec === 'quincenal' ? 'quincenal' : 'mensual';
+    target.tema = (target.tema === 'claro' || target.tema === 'oscuro') ? target.tema : 'sistema';
     target.reporteVisto = /^\d{4}-\d{2}-\d{2}$/.test(target.reporteVisto || '') ? target.reporteVisto : '';
     target.reportePendiente = /^\d{4}-\d{2}-\d{2}_\d{4}-\d{2}-\d{2}$/.test(target.reportePendiente || '') ? target.reportePendiente : '';
     // Último periodo que ya se cerró (el que se puede volver a descargar hasta el próximo corte).
@@ -971,7 +972,7 @@
     emptyBox.style.display = 'none';
     chartDonut = new Chart(canvas, {
       type: 'doughnut',
-      data: { labels: incluidas.map(c=>c.nombre), datasets: [{ data: valores, backgroundColor: colores, borderWidth: 2, borderColor: '#ffffff' }] },
+      data: { labels: incluidas.map(c=>c.nombre), datasets: [{ data: valores, backgroundColor: colores, borderWidth: 2, borderColor: colorTema('--card') }] },
       options: {
         responsive: true, maintainAspectRatio: false, cutout: '62%',
         plugins: {
@@ -1018,12 +1019,12 @@
         responsive: true, maintainAspectRatio: false,
         interaction: { mode: 'index', intersect: false },
         plugins: {
-          legend: { display: true, position: 'bottom', labels: { boxWidth: 10, font: {size:10.5}, color: '#3c4a63' } },
+          legend: { display: true, position: 'bottom', labels: { boxWidth: 10, font: {size:10.5}, color: colorTema('--ink-soft') } },
           tooltip: { callbacks: { label: (ctx)=> ctx.dataset.label + ': ' + (ocultaEnGrafica(data.cuentas[ctx.datasetIndex]) ? '••••' : fmt(ctx.parsed.y)) } }
         },
         scales: {
           // Con el ojo de la gráfica cerrado, el eje tampoco muestra cifras (delataría los saldos).
-          y: { ticks: { font:{size:10}, callback: (v)=> ejeOculto ? '' : ((v)=> '$'+(Math.abs(v)>=1000000 ? Math.round(v/1000000)+'M' : Math.abs(v)>=1000 ? Math.round(v/1000)+'k' : v))(v) }, grid: { color:'#e4e8f0' } },
+          y: { ticks: { font:{size:10}, callback: (v)=> ejeOculto ? '' : ((v)=> '$'+(Math.abs(v)>=1000000 ? Math.round(v/1000000)+'M' : Math.abs(v)>=1000 ? Math.round(v/1000)+'k' : v))(v) }, grid: { color: colorTema('--line') } },
           x: { ticks: { font:{size:10}, maxRotation:0, autoSkip:true, maxTicksLimit:6 }, grid: { display:false } }
         }
       }
@@ -1102,7 +1103,7 @@
     const pctDe = v => v > 0 && v/total < 0.005 ? '<1' : Math.round(v/total*100);
     const chart = new Chart(canvas, {
       type: 'doughnut',
-      data: { labels: grupos.map(g=>g.nombre), datasets: [{ data: grupos.map(g=>g.v), backgroundColor: grupos.map(g=>g.color), borderWidth: 2, borderColor: '#ffffff' }] },
+      data: { labels: grupos.map(g=>g.nombre), datasets: [{ data: grupos.map(g=>g.v), backgroundColor: grupos.map(g=>g.color), borderWidth: 2, borderColor: colorTema('--card') }] },
       options: {
         responsive: true, maintainAspectRatio: false, cutout: '62%',
         plugins: {
@@ -1152,7 +1153,17 @@
     };
   });
 
+  // Lee un color del tema actual (claro u oscuro) para usarlo en las gráficas.
+  function colorTema(nombre){
+    try { return getComputedStyle(document.documentElement).getPropertyValue(nombre).trim() || '#888'; } catch(e){ return '#888'; }
+  }
+  function aplicarTemaGraficas(){
+    if(typeof Chart === 'undefined') return;
+    Chart.defaults.color = colorTema('--ink-soft');
+    Chart.defaults.borderColor = colorTema('--line');
+  }
   function renderGraficas(){
+    aplicarTemaGraficas();
     chartsStale = false;
     renderDonutChart();
     renderLineChart();
@@ -1239,7 +1250,7 @@
     const m = n => oculto ? '••••' : fmt(n);
     chartDonutTC = new Chart(canvas, {
       type: 'doughnut',
-      data: { labels: ['Cupo utilizado','Cupo disponible'], datasets: [{ data: [utilizado, disponible], backgroundColor: ['#c1443c','#159a80'], borderWidth: 2, borderColor:'#ffffff' }] },
+      data: { labels: ['Cupo utilizado','Cupo disponible'], datasets: [{ data: [utilizado, disponible], backgroundColor: ['#c1443c','#159a80'], borderWidth: 2, borderColor: colorTema('--card') }] },
       options: {
         responsive: true, maintainAspectRatio: false, cutout: '62%',
         plugins: {
@@ -1284,7 +1295,7 @@
           tooltip: { callbacks: { label:(ctx)=> 'Cupo utilizado: '+(oculto ? '••••' : fmt(ctx.parsed.y)) } }
         },
         scales: {
-          y: { ticks: { font:{size:10}, callback:(v)=> oculto ? '' : ((v)=> '$'+(Math.abs(v)>=1000000?Math.round(v/1000000)+'M':Math.abs(v)>=1000?Math.round(v/1000)+'k':v))(v) }, grid:{color:'#e4e8f0'} },
+          y: { ticks: { font:{size:10}, callback:(v)=> oculto ? '' : ((v)=> '$'+(Math.abs(v)>=1000000?Math.round(v/1000000)+'M':Math.abs(v)>=1000?Math.round(v/1000)+'k':v))(v) }, grid:{color: colorTema('--line')} },
           x: { ticks: { font:{size:10}, maxRotation:0, autoSkip:true, maxTicksLimit:6 }, grid:{display:false} }
         }
       }
@@ -1292,6 +1303,7 @@
   }
 
   function renderGraficasTC(){
+    aplicarTemaGraficas();
     chartsTCStale = false;
     pintarOjo(document.getElementById('btnEyeGrafTC'), !!settings.ocultarGraficasTC);
     poblarSelectorGraficaTC();
@@ -2081,6 +2093,39 @@
     saveSettingsLS();
     renderReporteAjustes();
   };
+  // ---------- Tema: claro, oscuro o automático (sigue al celular) ----------
+  function renderTemaAjustes(){
+    const pref = (settings.tema === 'claro' || settings.tema === 'oscuro') ? settings.tema : 'sistema';
+    document.querySelectorAll('#temaSeg button').forEach(b=>{
+      const on = b.dataset.tema === pref;
+      b.classList.toggle('sel', on);
+      b.setAttribute('aria-checked', on ? 'true' : 'false');
+    });
+    const nota = document.getElementById('temaNota');
+    if(nota){
+      const actual = document.documentElement.getAttribute('data-tema') === 'oscuro' ? 'oscuro' : 'claro';
+      nota.textContent = pref === 'sistema'
+        ? `Sigue el tema de tu celular (ahora: ${actual}).`
+        : `Siempre ${pref}, aunque tu celular use otro tema.`;
+    }
+  }
+  document.querySelectorAll('#temaSeg button').forEach(b=>{
+    b.onclick = ()=>{
+      const v = b.dataset.tema;
+      settings.tema = (v === 'claro' || v === 'oscuro') ? v : 'sistema';
+      saveSettingsLS();
+      if(window.RecklyTema) window.RecklyTema.aplicar(settings.tema);
+      renderTemaAjustes();
+    };
+  });
+  // Al cambiar el tema (a mano o porque el celular cambió), se redibujan las gráficas con los colores nuevos.
+  window.addEventListener('reckly-tema', ()=>{
+    renderTemaAjustes();
+    try { if(typeof renderGraficas === 'function') renderGraficas(); } catch(e){}
+    try { if(typeof renderGraficasTC === 'function') renderGraficasTC(); } catch(e){}
+  });
+  renderTemaAjustes();
+
   document.querySelectorAll('#reporteFrecSeg button').forEach(b=>{
     b.onclick = ()=>{
       settings.reporteFrec = b.dataset.frec === 'quincenal' ? 'quincenal' : 'mensual';
