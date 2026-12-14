@@ -196,6 +196,9 @@
   .toggle2 button{flex:1; padding:11px; border-radius:11px; border:1px solid var(--line); background:var(--card); font-size:13.5px; font-weight:700; color:var(--ink-soft); cursor:pointer;}
   .toggle2 button.sel.in{background:var(--up-soft); border-color:var(--up); color:var(--up);}
   .toggle2 button.sel.out{background:var(--down-soft); border-color:var(--down); color:var(--down);}
+  .toggle-frec button.sel{background:var(--ink); border-color:var(--ink); color:#fff;}
+  .aviso-actualizacion{display:block; width:100%; background:none; border:0; padding:0 2px; margin:-4px 0 10px; font:inherit; font-size:12px; line-height:1.35; color:var(--ink-soft); text-align:left; cursor:pointer;}
+  .aviso-actualizacion b{color:var(--ink); font-weight:700;}
   .sheet-actions{display:flex; gap:9px; margin-top:6px;}
   .btn{flex:1; padding:13px; border-radius:11px; border:none; font-size:14px; font-weight:700; cursor:pointer;}
   .btn.primary{background:var(--ink); color:#fff;}
@@ -448,6 +451,8 @@
     </div>
   </header>
 
+  <button type="button" class="aviso-actualizacion" id="avisoActualizacion" style="display:none;">⬇️ Hay una versión nueva de Reckly · entra a <b>Ajustes</b> y toca <b>Actualizar Reckly</b></button>
+
   <div class="banner" id="banner" style="display:none;">
     <span>☁️ Conecta Google Drive para respaldar tus movimientos en la nube · <a class="banner-link" href="privacidad.html" target="_blank" rel="noopener">Política de privacidad</a></span>
     <button id="btnConnect">Conectar</button>
@@ -604,7 +609,7 @@
       <span class="atajo-pill" id="atajoSettingsEstado">Configurar</span>
     </button>
     <button class="guide-link atajo-link" id="openReporte">
-      <span>📊 Reporte mensual<small>PDF de una página con el resumen de tus cuentas, movimientos y categorías del mes</small></span>
+      <span>📊 Reporte<small>PDF de una página con el resumen de tus cuentas, movimientos y categorías, cada quincena o cada mes</small></span>
       <span class="atajo-pill" id="reporteSettingsEstado">Día 1</span>
     </button>
     <button class="guide-link atajo-link" id="btnActualizarApp">
@@ -617,7 +622,7 @@
     <a class="guide-link" href="privacidad.html" target="_blank" rel="noopener" style="text-decoration:none;">🔏 Política de privacidad <span>›</span></a>
     <button class="guide-link" id="btnDisconnectGoogle" style="color:var(--down);">🔌 Desconectar Google Drive <span>›</span></button>
 
-    <div id="appBuild" data-build="2026-12-11-50" style="font-size:11px; color:var(--ink-soft); margin:14px 0 10px;">Reckly · build 2026-12-11-50</div>
+    <div id="appBuild" data-build="2026-12-11-51" style="font-size:11px; color:var(--ink-soft); margin:14px 0 10px;">Reckly · build 2026-12-11-51</div>
     <div class="sheet-actions">
       <button class="btn primary" id="cancelSettings">Cerrar</button>
     </div>
@@ -625,13 +630,20 @@
 </div>
 
 
-<!-- Reporte mensual -->
+<!-- Reporte quincenal o mensual -->
 <div class="sheet-overlay" id="overlayReporte">
   <div class="sheet">
-    <h2>📊 Reporte mensual</h2>
-    <p class="reporte-txt">El día que elijas, Reckly te avisa que tu reporte está listo: un PDF de una sola página, listo para imprimir o compartir, con tus saldos iniciales y finales, ingresos, egresos, gastos por categoría, la evolución del saldo y los movimientos del mes que terminó.</p>
+    <h2>📊 Reporte</h2>
+    <p class="reporte-txt">El día que elijas, Reckly te avisa que tu reporte está listo: un PDF de una sola página, listo para imprimir o compartir, con tus saldos iniciales y finales, ingresos, egresos, gastos por categoría, la evolución del saldo y los movimientos del periodo que terminó.</p>
     <div class="field">
-      <label for="selReporteDia">Día del mes del reporte</label>
+      <label>¿Cada cuánto?</label>
+      <div class="toggle2 toggle-frec" id="reporteFrecSeg">
+        <button type="button" data-frec="quincenal">Quincenal</button>
+        <button type="button" data-frec="mensual">Mensual</button>
+      </div>
+    </div>
+    <div class="field">
+      <label for="selReporteDia" id="lblReporteDia">Día del mes del reporte</label>
       <select id="selReporteDia"></select>
     </div>
     <div class="atajo-estado" id="reporteEstado"></div>
@@ -650,7 +662,7 @@
 <div class="sheet-overlay" id="overlayReporteListo">
   <div class="sheet reporte-listo">
     <div class="reporte-icono">📊</div>
-    <h2>Tu reporte mensual está listo</h2>
+    <h2 id="reporteListoTitulo">Tu reporte mensual está listo</h2>
     <p class="reporte-periodo" id="reporteListoPeriodo"></p>
     <p class="reporte-txt">Un PDF de una página con tus saldos iniciales y finales, ingresos, egresos, gráficos y movimientos del periodo.</p>
     <div class="sheet-actions">
@@ -1331,7 +1343,7 @@
 
 <!-- "?v=" con la versión: cuando hay una versión nueva, el navegador descarga el app.js nuevo
      en lugar de usar el guardado en caché. Debe coincidir con data-build de #appBuild. -->
-<script src="reporte.js?v=2026-12-11-50"></script>
-<script src="app.js?v=2026-12-11-50"></script>
+<script src="reporte.js?v=2026-12-11-51"></script>
+<script src="app.js?v=2026-12-11-51"></script>
 </body>
 </html>

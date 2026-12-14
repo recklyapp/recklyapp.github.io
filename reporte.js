@@ -170,7 +170,7 @@
     // --- Encabezado ---
     g.rect(0, 0, W, 86, C.ink);
     g.rect(0, 86, W, 3, C.menta);
-    g.texto('Reporte mensual', M, 40, 22, { b:1, color:C.blanco });
+    g.texto(info.titulo || 'Reporte mensual', M, 40, 22, { b:1, color:C.blanco });
     g.texto(`Periodo: ${info.periodoTexto}`, M, 60, 9.5, { color:C.subt });
     g.texto(`Generado el ${info.generadoTexto}`, M, 73, 7.5, { color:[140, 160, 185] });
     g.texto('RECKLY', W - M, 40, 12, { b:1, alin:'d', color:C.menta });
@@ -359,7 +359,7 @@
     g.texto('Reckly · Los rendimientos se suman al saldo cada día y no se cuentan como ingresos. Los pagos de tarjeta figuran como egresos de la cuenta que pagó.', M, H - 22, 6.3, { color:C.gris, max:CW - 70 });
     g.texto('Página 1 de 1', W - M, H - 22, 6.3, { alin:'d', color:C.gris });
 
-    return armarPdf(g.ops.join('\n'), 'Reckly · Reporte mensual · ' + info.periodoTexto);
+    return armarPdf(g.ops.join('\n'), 'Reckly · ' + (info.titulo || 'Reporte mensual') + ' · ' + info.periodoTexto);
   }
 
   window.RecklyReporte = Object.freeze({ construir, tipo: 'application/pdf', extension: 'pdf' });

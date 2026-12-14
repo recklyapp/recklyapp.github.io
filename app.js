@@ -91,7 +91,7 @@
   }
 
   let data = { cuentas: [], movimientos: [], tarjetas: [], movimientosTC: [], planesCuotas: [] };
-  let settings = { clientId: '', sheetId: '', ocultar: false, columnMap: {}, tcActivado: undefined, reporteDia: 1, reporteVisto: '', reportePendiente: '' };
+  let settings = { clientId: '', sheetId: '', ocultar: false, columnMap: {}, tcActivado: undefined, reporteDia: 1, reporteFrec: 'mensual', reporteVisto: '', reportePendiente: '' };
   let tipoSel = 'Ingreso';
   let editingCuentaId = null;
   let editingTarjetaId = null;
@@ -747,7 +747,7 @@
   // "__proto__"/"constructor"/"prototype" ni claves desconocidas — evita
   // contaminación del prototipo si algún día esta clave se escribe desde
   // fuera del propio código (defensa en profundidad).
-  const SETTINGS_ALLOWED_KEYS = ['bandejaPorAutorizar','rendHash','clientId','sheetId','ocultar','ocultarTC','ocultarGraficas','ocultarGraficasTC','columnMap','tcActivado','gridMov','gridSaldos','estiloVersion','syncActivo','saldosHeaderDirty','atajoUrl','atajoClave','atajoCuentasHash','gridResumen','atajoScriptId','atajoDeploymentId','atajoLigada','reporteDia','reporteVisto','reportePendiente','reporteUltimo'];
+  const SETTINGS_ALLOWED_KEYS = ['bandejaPorAutorizar','rendHash','clientId','sheetId','ocultar','ocultarTC','ocultarGraficas','ocultarGraficasTC','columnMap','tcActivado','gridMov','gridSaldos','estiloVersion','syncActivo','saldosHeaderDirty','atajoUrl','atajoClave','atajoCuentasHash','gridResumen','atajoScriptId','atajoDeploymentId','atajoLigada','reporteDia','reporteFrec','reporteVisto','reportePendiente','reporteUltimo'];
   const SHEET_ID_RE = /^[A-Za-z0-9_-]{20,100}$/;
   function safeMergeSettings(target, parsed){
     if(!parsed || typeof parsed !== 'object') return target;
@@ -781,6 +781,7 @@
     target.rendHash = /^[a-z0-9]{1,16}$/.test(target.rendHash || '') ? target.rendHash : '';
     // Reporte mensual: día 1 por defecto (0 = desactivado).
     target.reporteDia = Number.isInteger(target.reporteDia) && target.reporteDia >= 0 && target.reporteDia <= 31 ? target.reporteDia : 1;
+    target.reporteFrec = target.reporteFrec === 'quincenal' ? 'quincenal' : 'mensual';
     target.reporteVisto = /^\d{4}-\d{2}-\d{2}$/.test(target.reporteVisto || '') ? target.reporteVisto : '';
     target.reportePendiente = /^\d{4}-\d{2}-\d{2}_\d{4}-\d{2}-\d{2}$/.test(target.reportePendiente || '') ? target.reportePendiente : '';
     // Último periodo que ya se cerró (el que se puede volver a descargar hasta el próximo corte).
@@ -1908,19 +1909,31 @@
     const ultimo = new Date(y, m + 1, 0).getDate();
     return dayKey(new Date(y, m, Math.min(dia, ultimo)));
   }
-  function corteReciente(dia){
-    const hoy = new Date();
-    const k = corteDelMes(hoy.getFullYear(), hoy.getMonth(), dia);
-    return k <= dayKey(hoy) ? k : corteDelMes(hoy.getFullYear(), hoy.getMonth() - 1, dia);
+  // Quincenal: dos cortes al mes, el día elegido y 15 días después (o antes, si el día
+  // elegido pasa del 15). Ej.: día 2 → cortes el 2 y el 17 de cada mes.
+  const frecReporte = () => settings.reporteFrec === 'quincenal' ? 'quincenal' : 'mensual';
+  function diasDeCorte(dia, frec){
+    if((frec || frecReporte()) !== 'quincenal') return [dia];
+    return [dia, dia <= 15 ? dia + 15 : dia - 15].sort((a, b)=>a - b);
   }
-  function corteSiguiente(dia){
-    const hoy = new Date();
-    const k = corteDelMes(hoy.getFullYear(), hoy.getMonth(), dia);
-    return k > dayKey(hoy) ? k : corteDelMes(hoy.getFullYear(), hoy.getMonth() + 1, dia);
+  // Cortes (claves de día, ordenadas) de los meses m-2 … m+1 alrededor de una fecha.
+  function cortesCerca(y, m, dia, frec){
+    const lista = [];
+    for(let i = -2; i <= 1; i++) diasDeCorte(dia, frec).forEach(d=>lista.push(corteDelMes(y, m + i, d)));
+    return Array.from(new Set(lista)).sort();
   }
-  function periodoDeCorte(corte, dia){
+  function corteReciente(dia, frec){
+    const hoy = new Date(), hk = dayKey(hoy);
+    return cortesCerca(hoy.getFullYear(), hoy.getMonth(), dia, frec).filter(k=>k <= hk).pop();
+  }
+  function corteSiguiente(dia, frec){
+    const hoy = new Date(), hk = dayKey(hoy);
+    return cortesCerca(hoy.getFullYear(), hoy.getMonth(), dia, frec).find(k=>k > hk);
+  }
+  function periodoDeCorte(corte, dia, frec){
     const [y, m] = corte.split('-').map(Number);
-    return { desde: corteDelMes(y, m - 2, dia), hasta: sumarDias(corte, -1) };
+    const previo = cortesCerca(y, m - 1, dia, frec).filter(k=>k < corte).pop();
+    return { desde: previo, hasta: sumarDias(corte, -1) };
   }
   const periodoTexto = p => `${fechaReporte(p.desde)} – ${fechaReporte(p.hasta)}`;
   const periodoClave = p => p.desde + '_' + p.hasta;
@@ -1963,7 +1976,7 @@
     }
     const categoriasColor = { 'Pago de tarjeta': '#475569', 'Sin categoría': '#CBD5E1' };
     CATEGORIAS_INGRESO.concat(CATEGORIAS_EGRESO).forEach(c=>{ if(!categoriasColor[c.v]) categoriasColor[c.v] = c.c; });
-    return { periodoTexto: periodoTexto(p),
+    return { periodoTexto: periodoTexto(p), titulo: frecReporte() === 'quincenal' ? 'Reporte quincenal' : 'Reporte mensual',
       generadoTexto: new Date().toLocaleString('es-CO', { day:'numeric', month:'short', year:'numeric', hour:'2-digit', minute:'2-digit' }),
       cuentas, movimientos: movs, tarjetas, movimientosTC: movsTC, diario, categoriasColor };
   }
@@ -1981,7 +1994,7 @@
     if(esIOS && navigator.canShare){
       const archivo = new File([bytes], nombre, { type: tipo });
       if(navigator.canShare({ files: [archivo] })){
-        try{ await navigator.share({ files: [archivo], title: 'Reporte mensual Reckly' }); return true; }
+        try{ await navigator.share({ files: [archivo], title: 'Reporte Reckly' }); return true; }
         catch(e){ if(e && e.name === 'AbortError') return false; }
       }
     }
@@ -2003,13 +2016,17 @@
   function renderReporteAjustes(){
     const dia = settings.reporteDia;
     const pill = document.getElementById('reporteSettingsEstado');
-    pill.textContent = settings.reportePendiente ? 'Pendiente' : (dia ? 'Día ' + dia : 'Desactivado');
+    const quin = frecReporte() === 'quincenal';
+    const dq = diasDeCorte(dia, 'quincenal');
+    pill.textContent = settings.reportePendiente ? 'Pendiente' : (!dia ? 'Desactivado' : (quin ? 'Días ' + dq[0] + ' y ' + dq[1] : 'Día ' + dia));
+    document.querySelectorAll('#reporteFrecSeg button').forEach(b=>b.classList.toggle('sel', b.dataset.frec === frecReporte()));
+    document.getElementById('lblReporteDia').textContent = quin ? 'Día del primer reporte de cada quincena' : 'Día del mes del reporte';
     pill.classList.toggle('pendiente', !!settings.reportePendiente);
     const sel = document.getElementById('selReporteDia');
     if(!sel.options.length){
       sel.innerHTML = '<option value="0">Desactivado</option>' + Array.from({ length: 31 }, (_, i)=>{
         const d = i + 1;
-        return `<option value="${d}">Día ${d}${d >= 29 ? ' (o el último día del mes)' : ''}</option>`;
+        return `<option value="${d}">Día ${d}${d >= 29 ? ' (o el último del mes)' : ''}</option>`;
       }).join('');
     }
     sel.value = String(dia);
@@ -2020,10 +2037,11 @@
       const sig = corteSiguiente(dia);
       // El reporte solo se puede descargar desde el día de corte: así cubre siempre el
       // periodo completo y cerrado, no "hasta el día en que se descargue".
-      estado.textContent = `Próximo reporte: ${fechaReporte(sig)} · cubrirá del ${periodoTexto(periodoDeCorte(sig, dia)).replace(' – ', ' al ')}. Podrás descargarlo desde ese día.`;
+      const cada = quin ? `Cada quincena: los días ${dq[0]} y ${dq[1]} de cada mes. ` : '';
+      estado.textContent = `${cada}Próximo reporte: ${fechaReporte(sig)} · cubrirá del ${periodoTexto(periodoDeCorte(sig, dia)).replace(' – ', ' al ')}. Podrás descargarlo desde ese día.`;
       estado.classList.add('on');
     } else {
-      estado.textContent = 'El reporte mensual está desactivado. Elige un día para recibirlo.';
+      estado.textContent = 'El reporte está desactivado. Elige un día para recibirlo.';
       estado.classList.remove('on');
     }
     document.getElementById('reportePendienteBox').style.display = pend ? 'block' : 'none';
@@ -2050,6 +2068,7 @@
     saveSettingsLS();
     renderReporteAjustes();
     document.getElementById('reporteListoPeriodo').textContent = periodoTexto(p);
+    document.getElementById('reporteListoTitulo').textContent = frecReporte() === 'quincenal' ? 'Tu reporte quincenal está listo' : 'Tu reporte mensual está listo';
     toggleOverlay('overlayReporteListo', true);
   }
   document.getElementById('openReporte').onclick = ()=>{ renderReporteAjustes(); toggleOverlay('overlayReporte', true); };
@@ -2062,6 +2081,15 @@
     saveSettingsLS();
     renderReporteAjustes();
   };
+  document.querySelectorAll('#reporteFrecSeg button').forEach(b=>{
+    b.onclick = ()=>{
+      settings.reporteFrec = b.dataset.frec === 'quincenal' ? 'quincenal' : 'mensual';
+      // Igual que al cambiar el día: empieza a contar desde el próximo corte.
+      settings.reporteVisto = settings.reporteDia ? corteReciente(settings.reporteDia) : '';
+      saveSettingsLS();
+      renderReporteAjustes();
+    };
+  });
   document.getElementById('btnReportePendiente').onclick = ()=>{
     const p = periodoDeClave(settings.reportePendiente);
     if(p) descargarYMarcar(p);
@@ -2077,7 +2105,7 @@
   };
   document.getElementById('reporteLuego').onclick = ()=>{
     toggleOverlay('overlayReporteListo', false);
-    showToast('Lo tienes pendiente en Ajustes › Reporte mensual');
+    showToast('Lo tienes pendiente en Ajustes › Reporte');
   };
   document.addEventListener('visibilitychange', ()=>{
     if(document.visibilityState === 'visible') cuandoDesbloqueada('reporte', ()=>revisarReporte());
@@ -6050,7 +6078,10 @@ function salida_(obj) {
     versionPendiente = build;
     const pill = document.getElementById('actualizacionPill');
     if(pill){ pill.textContent = 'Nueva versión'; pill.classList.add('nueva'); }
+    const aviso = document.getElementById('avisoActualizacion');
+    if(aviso) aviso.style.display = 'block';
   }
+  document.getElementById('avisoActualizacion').onclick = ()=>{ document.getElementById('btnSettings').click(); };
 
   // Revisa si hay versión nueva y, si es un momento seguro, la aplica sola.
   async function comprobarActualizacion(opciones){
