@@ -615,7 +615,7 @@
     <a class="guide-link" href="privacidad.html" target="_blank" rel="noopener" style="text-decoration:none;">🔏 Política de privacidad <span>›</span></a>
     <button class="guide-link" id="btnDisconnectGoogle" style="color:var(--down);">🔌 Desconectar Google Drive <span>›</span></button>
 
-    <div id="appBuild" data-build="2026-12-11-48" style="font-size:11px; color:var(--ink-soft); margin:14px 0 10px;">Reckly · build 2026-12-11-48</div>
+    <div id="appBuild" data-build="2026-12-11-49" style="font-size:11px; color:var(--ink-soft); margin:14px 0 10px;">Reckly · build 2026-12-11-49</div>
     <div class="sheet-actions">
       <button class="btn primary" id="cancelSettings">Cerrar</button>
     </div>
@@ -801,6 +801,17 @@
     <!-- Android: la app de Reckly (com.reckly.app) trae un widget y un mosaico de Ajustes
          rápidos propios. Los botones piden al sistema su ventana de "Agregar". -->
     <div id="panelAndroid" style="display:none;">
+      <!-- Bandeja en Android: no hace falta para los botones, pero suma los intereses cada noche. -->
+      <section class="paso" id="andBandejaCard">
+        <div class="paso-cab">
+          <span class="paso-num" id="andBandejaNum">🌙</span>
+          <div>
+            <div class="paso-titulo" id="andBandejaTitulo">Tu bandeja</div>
+            <div class="paso-sub" id="andBandejaTexto"></div>
+          </div>
+        </div>
+        <button class="btn btn-ancho" id="btnAndBandeja"></button>
+      </section>
       <div id="andBandejaLugar" hidden></div>
       <section class="paso" id="andPasoApp">
         <div class="paso-cab">
@@ -1295,7 +1306,7 @@
 
 <!-- "?v=" con la versión: cuando hay una versión nueva, el navegador descarga el app.js nuevo
      en lugar de usar el guardado en caché. Debe coincidir con data-build de #appBuild. -->
-<script src="reporte.js?v=2026-12-11-48"></script>
-<script src="app.js?v=2026-12-11-48"></script>
+<script src="reporte.js?v=2026-12-11-49"></script>
+<script src="app.js?v=2026-12-11-49"></script>
 </body>
 </html>

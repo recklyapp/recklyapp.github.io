@@ -3077,7 +3077,7 @@ function salida_(obj) {
       bandejaVersionVista = Number(j.version) || 1;
       if(bandejaVersionVista < BANDEJA_VERSION && !avisoVersionBandeja){
         avisoVersionBandeja = true;
-        setTimeout(()=>showToast('⚡ Actualiza tu bandeja para que los intereses se sumen solos según la frecuencia de cada cuenta: Ajustes › ⚡ › "Actualizar mi bandeja"'), 2600);
+        setTimeout(()=>showToast('⚡ Actualiza tu bandeja para que los intereses se sumen solos según la frecuencia de cada cuenta: Ajustes › ⚡ Botones rápidos › "Actualizar mi bandeja"'), 2600);
       }
       if(settings.bandejaPorAutorizar){ settings.bandejaPorAutorizar = false; saveSettingsLS(); }
       leerEstadoNocturno(j);
@@ -3410,8 +3410,12 @@ function salida_(obj) {
     // En Android los botones no necesitan la bandeja: su paso se guarda oculto. En iPhone vuelve a ser el paso 1.
     const paso1 = document.getElementById('paso1');
     const and = p === 'android';
-    if(and) document.getElementById('andBandejaLugar').appendChild(paso1);
-    else document.getElementById('atajoEstado').after(paso1);
+    if(and){
+      document.getElementById('andBandejaLugar').appendChild(paso1);
+      // Al entrar se ve la tarjeta corta de la bandeja; el paso completo solo al tocar su botón.
+      document.getElementById('andBandejaLugar').hidden = true;
+      document.getElementById('andBandejaCard').hidden = false;
+    } else document.getElementById('atajoEstado').after(paso1);
     document.getElementById('atajoEstado').style.display = and ? 'none' : '';
     document.getElementById('atajoIntro').textContent = and
       ? 'Registra un gasto o un ingreso con un widget o desde los Ajustes rápidos, sin buscar la app. No hace falta ninguna otra app.'
@@ -3461,7 +3465,43 @@ function salida_(obj) {
     document.getElementById('inAtajoUrl').value = settings.atajoUrl || '';
     document.querySelectorAll('.requiere-bandeja').forEach(el=>{ el.style.opacity = conectado ? '1' : '.55'; });
     document.getElementById('btnAtajoDesactivar').style.display = (settings.atajoUrl || settings.atajoClave) ? 'flex' : 'none';
+    renderBandejaAndroid(conectado, porAutorizar, desactualizada, noche);
   }
+  // Tarjeta de la bandeja en la pestaña Android: actualizar, autorizar o activar sin ir a la de iPhone.
+  function renderBandejaAndroid(conectado, porAutorizar, desactualizada, noche){
+    const card = document.getElementById('andBandejaCard');
+    const txt = document.getElementById('andBandejaTexto');
+    const btn = document.getElementById('btnAndBandeja');
+    const titulo = document.getElementById('andBandejaTitulo');
+    const pendiente = !conectado || porAutorizar || desactualizada;
+    if(desactualizada){
+      titulo.textContent = 'Actualiza tu bandeja';
+      txt.textContent = 'Hay una versión nueva. Actualízala para que los intereses de tus cuentas se sumen solos según la frecuencia de cada una, aunque no abras Reckly.';
+      btn.textContent = '🔄 Actualizar mi bandeja';
+    } else if(porAutorizar){
+      titulo.textContent = 'Autoriza tu bandeja';
+      txt.textContent = 'Falta un permiso en Google para que tu bandeja funcione.';
+      btn.textContent = '🔑 Autorizar en Google';
+    } else if(conectado){
+      titulo.textContent = 'Bandeja activa';
+      txt.textContent = 'Suma los intereses de tus cuentas cada noche en tu hoja, aunque no abras Reckly.' + (noche ? '\n' + noche : '');
+      btn.textContent = 'Reinstalar bandeja';
+    } else {
+      titulo.textContent = 'Intereses automáticos (opcional)';
+      txt.textContent = 'Activa tu bandeja para que los intereses de tus cuentas se sumen solos cada noche en tu hoja de Google, aunque no abras Reckly. Los botones rápidos de Android no la necesitan.';
+      btn.textContent = '⚡ Activar mi bandeja';
+    }
+    txt.style.whiteSpace = 'pre-line';
+    btn.className = 'btn btn-ancho ' + (pendiente && conectado ? 'primary' : 'ghost');
+  }
+  // Usa el mismo proceso del paso 1 y lo muestra aquí para ver el avance y las ayudas.
+  document.getElementById('btnAndBandeja').onclick = ()=>{
+    const lugar = document.getElementById('andBandejaLugar');
+    lugar.hidden = false;
+    document.getElementById('andBandejaCard').hidden = true;
+    document.getElementById('paso1').classList.remove('compacto');
+    document.getElementById('btnAtajoAuto').click();
+  };
   function abrirAtajo(){
     toggleOverlay('overlaySettings', false);
     renderAtajoEstado();
