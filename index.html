@@ -349,8 +349,6 @@
   .plat-tab.active{background:var(--card); color:var(--ink); box-shadow:0 1px 3px rgba(21,34,56,.12);}
   a.btn{text-decoration:none;}
   .atajo-pill.pendiente{background:#fdecec; color:#b42318;}
-  .mudanza-txt{width:100%; box-sizing:border-box; border:1px solid var(--line); border-radius:12px; padding:10px; font:12px/1.4 ui-monospace,Menlo,Consolas,monospace; color:var(--ink); background:var(--paper); margin:0 0 10px; resize:vertical;}
-  .banner-mudanza{background:var(--mint-soft);}
   .reporte-txt{font-size:13px; color:var(--ink-soft); line-height:1.45; margin:0 0 14px;}
   .reporte-pendiente{border:1px solid #f5c2c0; background:#fff6f5; border-radius:12px; padding:12px; margin-bottom:10px; font-size:13px; color:var(--ink);}
   .reporte-pendiente span{display:block; color:var(--ink-soft); font-size:12px; margin:2px 0 10px;}
@@ -430,11 +428,6 @@
   <div class="banner" id="banner" style="display:none;">
     <span>☁️ Conecta Google Drive para respaldar tus movimientos en la nube</span>
     <button id="btnConnect">Conectar</button>
-  </div>
-
-  <div class="banner banner-mudanza" id="bannerMudanza" style="display:none;">
-    <span>🚚 Reckly tiene un nuevo enlace. Lleva tus datos en un minuto.</span>
-    <button id="btnBannerMudanza">Mudarme</button>
   </div>
 
   <div class="status-line" id="statusLine" style="display:none;">
@@ -595,51 +588,17 @@
     </button>
     <button class="guide-link" id="btnExportBackup">💾 Descargar copia de seguridad <span>›</span></button>
     <button class="guide-link" id="btnImportBackup">📥 Restaurar desde copia de seguridad <span>›</span></button>
-    <button class="guide-link atajo-link" id="openMudanza">
-      <span>🚚 Mudanza al nuevo enlace<small>Pasa tus datos entre el enlace anterior y el nuevo</small></span>
-      <span class="atajo-pill" id="mudanzaPill">recklyapp</span>
-    </button>
     <input type="file" id="fileImportBackup" accept="application/json,.json" style="display:none;">
     <a class="guide-link" href="privacidad.html" target="_blank" rel="noopener" style="text-decoration:none;">🔏 Política de privacidad <span>›</span></a>
     <button class="guide-link" id="btnDisconnectGoogle" style="color:var(--down);">🔌 Desconectar Google Drive <span>›</span></button>
 
-    <div id="appBuild" data-build="2026-12-11-44" style="font-size:11px; color:var(--ink-soft); margin:14px 0 10px;">Reckly · build 2026-12-11-44</div>
+    <div id="appBuild" data-build="2026-12-11-45" style="font-size:11px; color:var(--ink-soft); margin:14px 0 10px;">Reckly · build 2026-12-11-45</div>
     <div class="sheet-actions">
       <button class="btn primary" id="cancelSettings">Cerrar</button>
     </div>
   </div>
 </div>
 
-<!-- Mudanza al nuevo enlace (recklyapp.github.io) -->
-<div class="sheet-overlay" id="overlayMudanza">
-  <div class="sheet">
-    <h2>🚚 Mudanza al nuevo enlace</h2>
-    <p class="reporte-txt">Reckly ahora vive en <b>recklyapp.github.io</b>. Cada enlace guarda sus datos aparte en el teléfono, así que hay que pasarlos una sola vez. Tu hoja de Google, tus botones rápidos y tus intereses de cada noche siguen siendo los mismos.</p>
-    <div id="mudanzaOrigen">
-      <section class="paso">
-        <div class="paso-cab"><span class="paso-num">1</span><div><div class="paso-titulo">Copia tus datos</div><div class="paso-sub">Cuentas, movimientos, tarjetas, programaciones y ajustes. No incluye tu PIN ni tu sesión de Google.</div></div></div>
-        <button class="btn primary btn-ancho" id="btnMudanzaCopiar">📋 Copiar mis datos</button>
-      </section>
-      <section class="paso">
-        <div class="paso-cab"><span class="paso-num">2</span><div><div class="paso-titulo">Abre el nuevo enlace</div><div class="paso-sub">En el iPhone, agrégalo a la pantalla de inicio (Compartir › Agregar a inicio) y ábrelo desde ese ícono nuevo.</div></div></div>
-        <a class="btn btn-ancho" id="lnkMudanzaNuevo" href="https://recklyapp.github.io/" target="_blank" rel="noopener">Abrir recklyapp.github.io ›</a>
-      </section>
-      <section class="paso">
-        <div class="paso-cab"><span class="paso-num">3</span><div><div class="paso-titulo">Pega tus datos allá</div><div class="paso-sub">En el nuevo enlace: Ajustes › 🚚 Mudanza › Pegar y traer mis datos. Después vuelve a conectar Google Drive con la misma cuenta.</div></div></div>
-      </section>
-    </div>
-    <div id="mudanzaDestino">
-      <section class="paso">
-        <div class="paso-cab"><span class="paso-num">⬇</span><div><div class="paso-titulo">Trae tus datos del enlace anterior</div><div class="paso-sub">Primero, en el enlace anterior: Ajustes › 🚚 Mudanza › Copiar mis datos. Luego pega aquí.</div></div></div>
-        <textarea id="txtMudanza" class="mudanza-txt" rows="3" placeholder="Pega aquí el código (empieza con RECKLY-MUDANZA)" autocomplete="off" autocapitalize="off" spellcheck="false"></textarea>
-        <button class="btn primary btn-ancho" id="btnMudanzaTraer">📥 Pegar y traer mis datos</button>
-      </section>
-    </div>
-    <div class="sheet-actions">
-      <button class="btn primary" id="cerrarMudanza">Cerrar</button>
-    </div>
-  </div>
-</div>
 
 <!-- Reporte mensual -->
 <div class="sheet-overlay" id="overlayReporte">
@@ -1301,7 +1260,7 @@
 
 <!-- "?v=" con la versión: cuando hay una versión nueva, el navegador descarga el app.js nuevo
      en lugar de usar el guardado en caché. Debe coincidir con data-build de #appBuild. -->
-<script src="reporte.js?v=2026-12-11-44"></script>
-<script src="app.js?v=2026-12-11-44"></script>
+<script src="reporte.js?v=2026-12-11-45"></script>
+<script src="app.js?v=2026-12-11-45"></script>
 </body>
 </html>
