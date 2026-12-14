@@ -603,6 +603,57 @@
       return Number.isFinite(v) && v > 0 && v <= MAX_AMOUNT ? [[String(x[0]), v]] : [];
     });
   }
+  // ---------- Frecuencia de abono de intereses ----------
+  // El interés se gana cada día sobre el saldo de ese día; según la frecuencia elegida se
+  // abona (se suma al saldo) cada día, cada semana, cada quincena, cada mes, etc.
+  const REND_FRECUENCIAS = [
+    {v:'diaria', t:'Cada día'}, {v:'semanal', t:'Cada semana'}, {v:'quincenal', t:'Cada quincena (15 y fin de mes)'},
+    {v:'mensual', t:'Cada mes'}, {v:'trimestral', t:'Cada 3 meses'}, {v:'semestral', t:'Cada 6 meses'}, {v:'anual', t:'Cada año'}
+  ];
+  const REND_FREC_CORTA = {diaria:'diario', semanal:'semanal', quincenal:'quincenal', mensual:'mensual', trimestral:'trimestral', semestral:'semestral', anual:'anual'};
+  const DIAS_SEMANA = ['domingo','lunes','martes','miércoles','jueves','viernes','sábado'];
+  function sanitizeRendConfig(r){
+    const ea = Number(r.ea);
+    const frec = REND_FRECUENCIAS.some(f=>f.v === r.frec) ? r.frec : 'diaria';
+    let dia = Math.round(Number(r.dia));
+    if(frec === 'semanal') dia = dia >= 0 && dia <= 6 ? dia : 1;
+    else dia = dia >= 1 && dia <= 31 ? dia : 1;
+    return { ea, frec, dia, ancla: DIA_RE.test(r.ancla || '') ? r.ancla : '' };
+  }
+  // Primer día de abono DESPUÉS de "desde" (AAAA-MM-DD). Función autónoma (sin variables
+  // de afuera): la bandeja usa exactamente este mismo código para los intereses de cada noche.
+  function proxAbonoReckly(desde, frec, dia, ancla){
+    var p = String(desde).split('-').map(Number), y = p[0], m = p[1] - 1, d = p[2];
+    function clave(t){ return new Date(t).toISOString().slice(0, 10); }
+    function ultimo(yy, mm){ return new Date(Date.UTC(yy, mm + 1, 0)).getUTCDate(); }
+    var i, k;
+    if(frec === 'semanal'){
+      var w = Number(dia); if(!(w >= 0 && w <= 6)) w = 1;
+      for(i = 1; i <= 7; i++){ var t = Date.UTC(y, m, d + i); if(new Date(t).getUTCDay() === w) return clave(t); }
+    }
+    if(frec === 'quincenal'){
+      for(k = 0; k < 3; k++){
+        var base = new Date(Date.UTC(y, m + k, 1)), by = base.getUTCFullYear(), bm = base.getUTCMonth();
+        var c15 = clave(Date.UTC(by, bm, 15)), cfin = clave(Date.UTC(by, bm, ultimo(by, bm)));
+        if(c15 > desde) return c15;
+        if(cfin > desde) return cfin;
+      }
+    }
+    var paso = {mensual:1, trimestral:3, semestral:6, anual:12}[frec];
+    if(paso){
+      var a = String(ancla || desde).split('-').map(Number);
+      var origen = a[0] * 12 + (a[1] - 1);
+      var dd = Math.min(31, Math.max(1, Math.round(Number(dia)) || 1));
+      for(k = 0; k <= 13; k++){
+        var tot = y * 12 + m + k;
+        if(((tot - origen) % paso + paso) % paso !== 0) continue;
+        var yy = Math.floor(tot / 12), mm = tot % 12;
+        var c = clave(Date.UTC(yy, mm, Math.min(dd, ultimo(yy, mm))));
+        if(c > desde) return c;
+      }
+    }
+    return clave(Date.UTC(y, m, d + 1));
+  }
   function sanitizeAjusteHist(items){
     if(!Array.isArray(items)) return [];
     return items.slice(-MAX_REND_HIST).flatMap(x=>{
@@ -616,10 +667,14 @@
     const cuentas = Array.isArray(raw.cuentas) ? raw.cuentas.slice(0,MAX_RECORDS).flatMap(c=>{
       const nombre = safeKey(c && c.nombre);
       if(!nombre) return [];
-      const rendimiento = c.rendimiento && Number.isFinite(Number(c.rendimiento.ea)) && Number(c.rendimiento.ea) >= 0 && Number(c.rendimiento.ea) <= 100 ? {ea:Number(c.rendimiento.ea)} : null;
+      const rendimiento = c.rendimiento && Number.isFinite(Number(c.rendimiento.ea)) && Number(c.rendimiento.ea) >= 0 && Number(c.rendimiento.ea) <= 100 ? sanitizeRendConfig(c.rendimiento) : null;
+      const rendPend = Number(c.rendPend);
       return [{id:cleanText(c.id,40) || uid(), nombre, saldoBase:safeAmount(c.saldoBase), incluirTotal:!!c.incluirTotal, emoji:safeEmoji(c.emoji), color:safeColor(c.color), oculto:!!c.oculto, rendimiento, automaticos:sanitizeAutomaticos(c.automaticos), lastAccrual:safeDate(c.lastAccrual),
         // rendDia: último día cuyo interés ya se acreditó. Las cuentas de versiones anteriores lo toman de lastAccrual.
         rendDia: DIA_RE.test(c.rendDia || '') ? c.rendDia : dayKey(new Date(safeDate(c.lastAccrual))),
+        // Interés ganado que todavía no se abona (frecuencias distintas de "cada día") y día del próximo abono.
+        rendPend: Number.isFinite(rendPend) && rendPend > 0 && rendPend <= MAX_AMOUNT ? rendPend : 0,
+        rendProx: DIA_RE.test(c.rendProx || '') ? c.rendProx : '',
         rendHist: sanitizeRendHist(c.rendHist),
         // Correcciones del saldo actual hechas al editar la cuenta ([día, diferencia]).
         ajusteHist: sanitizeAjusteHist(c.ajusteHist)}];
@@ -637,7 +692,9 @@
     const movimientosTC = Array.isArray(raw.movimientosTC) ? raw.movimientosTC.slice(0,MAX_RECORDS).flatMap(m=>{
       const tarjeta = safeKey(m && m.tarjeta), monto = safePositiveAmount(m && m.monto);
       if(!tarjeta || !monto || !['Compra','Pago'].includes(m.tipo)) return [];
-      return [{id:cleanText(m.id,40) || uid(), tipo:m.tipo, tarjeta, monto, descripcion:cleanText(m.descripcion), categoria:m.tipo === 'Compra' ? categoriaValida('Egreso', cleanText(m.categoria,60)) : '', cuentaRelacionada:safeKey(m.cuentaRelacionada) || null, groupId:cleanText(m.groupId,40) || null, fecha:safeDate(m.fecha), fechaLabel:cleanText(m.fechaLabel,20)}];
+      return [{id:cleanText(m.id,40) || uid(), tipo:m.tipo, tarjeta, monto, descripcion:cleanText(m.descripcion), categoria:m.tipo === 'Compra' ? categoriaValida('Egreso', cleanText(m.categoria,60)) : '', cuentaRelacionada:safeKey(m.cuentaRelacionada) || null, groupId:cleanText(m.groupId,40) || null, fecha:safeDate(m.fecha), fechaLabel:cleanText(m.fechaLabel,20),
+        // Pago: compras que el usuario eligió pagar con él (ids).
+        compras: m.tipo === 'Pago' && Array.isArray(m.compras) ? m.compras.slice(0, 100).map(x=>cleanText(x,40)).filter(Boolean) : []}];
     }) : [];
     const planesCuotas = Array.isArray(raw.planesCuotas) ? raw.planesCuotas.slice(0,MAX_RECORDS).flatMap(p=>{
       const tarjeta = safeKey(p && p.tarjeta), cuenta = safeKey(p && p.cuenta), montoCuota = safePositiveAmount(p && p.montoCuota);
@@ -1256,20 +1313,28 @@
       // Sin rendimiento, la fecha sigue a "hoy": si se activa después, cuenta desde ese día.
       if(!c.rendimiento){ if(c.rendDia !== hoy){ c.rendDia = hoy; cambio = true; } return; }
       if(c.rendDia >= hoy) return;
-      const tasaDia = Math.pow(1 + c.rendimiento.ea / 100, 1 / 365) - 1;
+      const r = c.rendimiento;
+      const tasaDia = Math.pow(1 + r.ea / 100, 1 / 365) - 1;
       const movs = data.movimientos.filter(m=>m.cuenta === c.nombre).map(m=>[dayKey(m.fecha), m.tipo === 'Ingreso' ? m.monto : -m.monto]);
+      // Cada día se GANA el interés del saldo de ese día; se ABONA el día que toca según la frecuencia.
+      if(!DIA_RE.test(c.rendProx || '') || c.rendProx <= c.rendDia) c.rendProx = proxAbonoReckly(c.rendDia, r.frec, r.dia, r.ancla);
       let dia = c.rendDia, vueltas = 0;
       while(dia < hoy && vueltas++ < 3700){
         const siguiente = sumarDias(dia, 1);
-        let saldo = c.saldoBase;            // saldo al cierre de "dia"
+        let saldo = c.saldoBase;            // saldo al cierre de "dia" (sin lo ganado y aún no abonado)
         movs.forEach(([k, v])=>{ if(k <= dia) saldo += v; });
         // Un ajuste hecho después de "dia" no existía ese día: no genera interés retroactivo.
         (c.ajusteHist || []).forEach(([k, v])=>{ if(k > dia) saldo -= v; });
-        const interes = saldo > 0 ? redondear2(saldo * tasaDia) : 0; // un saldo negativo no rinde
-        if(interes > 0){
-          c.saldoBase = redondear2(c.saldoBase + interes);
-          c.rendHist.push([siguiente, interes]);
-          abono = true;
+        if(saldo > 0) c.rendPend = (c.rendPend || 0) + saldo * tasaDia; // un saldo negativo no rinde
+        if(siguiente >= c.rendProx){
+          const interes = redondear2(c.rendPend || 0);
+          if(interes > 0){
+            c.saldoBase = redondear2(c.saldoBase + interes);
+            c.rendHist.push([siguiente, interes]);
+            abono = true;
+          }
+          c.rendPend = 0;
+          c.rendProx = proxAbonoReckly(siguiente, r.frec, r.dia, r.ancla);
         }
         dia = siguiente;
       }
@@ -1427,11 +1492,7 @@
   // ---------- Render ----------
   let suprimirClickReorden = false; // true justo después de soltar una cuenta arrastrada
   // Cada saldo se oculta por separado: el ojo del total solo oculta el total, y el ojo de
-  // cada cuenta o tarjeta solo oculta esa cuenta o tarjeta (y los montos de sus movimientos).
-  function montoOculto(origen, m){
-    if(origen === 'tc'){ const t = data.tarjetas.find(x=>x.nombre===m.tarjeta); return !!(t && t.oculto); }
-    const c = data.cuentas.find(x=>x.nombre===m.cuenta); return !!(c && c.oculto);
-  }
+  // cada cuenta o tarjeta solo oculta esa cuenta o tarjeta. Los movimientos siempre se ven.
   function renderTarjetas(){
     const totalTC = data.tarjetas.filter(t=>t.incluirTotal).reduce((a,t)=>a+cupoDisponible(t.nombre),0);
     document.getElementById('totalTC').textContent = settings.ocultarTC ? '•••••••' : fmt(totalTC);
@@ -1496,7 +1557,7 @@
               <div class="mov-desc">${escapeHtml(m.descripcion) || m.tipo}</div>
               <div class="mov-meta">${escapeHtml(m.tarjeta)} · ${escapeHtml(m.fechaLabel)}${m.categoria?' · '+escapeHtml(m.categoria):''}</div>
             </div>
-            <div class="mov-amt ${cls} num">${montoOculto('tc', m)?'••••':(sign+' '+numFmt(m.monto))}</div>
+            <div class="mov-amt ${cls} num">${sign+' '+numFmt(m.monto)}</div>
           </div></div>`;
         }).join('');
       }
@@ -1531,7 +1592,7 @@
         </div>
         <div class="nombre">${escapeHtml(c.nombre)}</div>
         <div class="saldo num" style="color:${s<0?'var(--down)':'var(--ink)'}">${oculto?'••••':fmt(s)}</div>
-        ${c.rendimiento?'<span class="badge">'+escapeHtml(mostrarTasa(c.rendimiento.ea) || '0')+'% EA</span>':''}
+        ${c.rendimiento?'<span class="badge">'+escapeHtml(mostrarTasa(c.rendimiento.ea) || '0')+'% EA'+(c.rendimiento.frec && c.rendimiento.frec !== 'diaria' ? ' · '+REND_FREC_CORTA[c.rendimiento.frec] : '')+'</span>':''}
       `;
       el.onclick = ()=>{ if(!suprimirClickReorden) openEditCuenta(c.id); };
       el.querySelector('.cuenta-eye').onclick = (ev)=>{
@@ -1565,7 +1626,7 @@
             <div class="mov-desc">${escapeHtml(m.descripcion) || m.tipo}</div>
             <div class="mov-meta">${escapeHtml(m.cuenta)} · ${escapeHtml(m.fechaLabel)}${m.categoria?' · '+escapeHtml(m.categoria):''}</div>
           </div>
-          <div class="mov-amt ${cls} num">${montoOculto('cuenta', m)?'••••':(sign+' '+numFmt(m.monto))}</div>
+          <div class="mov-amt ${cls} num">${sign+' '+numFmt(m.monto)}</div>
         </div></div>`;
       }).join('');
     }
@@ -2247,7 +2308,8 @@
   const ATAJO_ID_RE = /^[A-Za-z0-9-]{8,60}$/;
   // Versión del código de la bandeja. Si la del usuario es más vieja, se le pide actualizarla.
   // v7: los intereses de cada noche van siempre incluidos (ya no es una opción aparte).
-  const BANDEJA_VERSION = 7;
+  // v8: respeta la frecuencia de abono de cada cuenta (diaria, semanal, mensual…).
+  const BANDEJA_VERSION = 8;
   let avisoVersionBandeja = false;
   let avisoAutorizarBandeja = false;
 
@@ -2271,6 +2333,10 @@ const MAX_DIAS_REND = 400;     // días que se ponen al día como máximo en una
 const MAX_REND_BYTES = 9000;   // límite de Google por propiedad (~9 KB)
 const DIA_RE = /^\\d{4}-\\d{2}-\\d{2}$/;
 const TZ_RE = /^[A-Za-z][A-Za-z0-9_+\\/-]{1,59}$/;
+const FRECS_ = ['diaria', 'semanal', 'quincenal', 'mensual', 'trimestral', 'semestral', 'anual'];
+
+// Próximo día de abono de intereses (mismo cálculo que hace Reckly en el teléfono).
+${proxAbonoReckly.toString()}
 
 // Reckly envía el estado cada vez que cambia un saldo (y al menos una vez al día).
 function guardarRend_(p) {
@@ -2290,7 +2356,14 @@ function guardarRend_(p) {
     if (!(Number.isInteger(col) && col >= 0 && col <= 1024)) return salida_({ ok: false, error: 'Columna inválida' });
     if (!isFinite(s) || Math.abs(s) > 1e12) return salida_({ ok: false, error: 'Saldo inválido' });
     if (!isFinite(e) || e < 0 || e > 100) return salida_({ ok: false, error: 'Tasa inválida' });
-    cuentas.push({ n: n, c: col, s: red_(s), t: !!c.t, e: e });
+    const f = FRECS_.indexOf(String(c.f)) >= 0 ? String(c.f) : 'diaria';
+    const d = Math.round(Number(c.d));
+    const pe = Number(c.p);
+    cuentas.push({ n: n, c: col, s: red_(s), t: !!c.t, e: e, f: f,
+      d: isFinite(d) && d >= 0 && d <= 31 ? d : 1,
+      k: DIA_RE.test(String(c.k || '')) ? String(c.k) : '',
+      p: isFinite(pe) && pe > 0 && pe < 1e12 ? pe : 0,
+      x: DIA_RE.test(String(c.x || '')) ? String(c.x) : '' });
   }
   const previo = rend_();
   const r = { activo: true, sheetId: sheetId, tz: tz, dia: dia, cuentas: cuentas, ultimo: previo ? previo.ultimo || null : null };
@@ -2351,14 +2424,22 @@ function procesarRend_() {
   });
   let dia = r.dia, vueltas = 0, interes = 0;
   while (dia < hoy && vueltas++ < MAX_DIAS_REND) {
+    const siguiente = diaMas_(dia);
     r.cuentas.forEach(function (c) {
       if (!(c.e > 0)) return;
-      let saldo = c.s;                       // saldo al cierre de "dia"
+      const f = c.f || 'diaria';
+      if (!DIA_RE.test(c.x || '') || c.x <= dia) c.x = proxAbonoReckly(dia, f, c.d, c.k);
+      let saldo = c.s;                       // saldo al cierre de "dia" (sin lo ganado y aún no abonado)
       pend.forEach(function (m) { if (m.n === c.n && m.d <= dia) saldo += m.v; });
-      const i = saldo > 0 ? red_(saldo * (Math.pow(1 + c.e / 100, 1 / 365) - 1)) : 0;
-      if (i > 0) { c.s = red_(c.s + i); interes += i; }
+      if (saldo > 0) c.p = (c.p || 0) + saldo * (Math.pow(1 + c.e / 100, 1 / 365) - 1);
+      if (siguiente >= c.x) {                // hoy toca abonar lo ganado
+        const i = red_(c.p || 0);
+        if (i > 0) { c.s = red_(c.s + i); interes += i; }
+        c.p = 0;
+        c.x = proxAbonoReckly(siguiente, f, c.d, c.k);
+      }
     });
-    dia = diaMas_(dia);
+    dia = siguiente;
   }
   r.dia = hoy;
   let error = '';
@@ -2996,7 +3077,7 @@ function salida_(obj) {
       bandejaVersionVista = Number(j.version) || 1;
       if(bandejaVersionVista < BANDEJA_VERSION && !avisoVersionBandeja){
         avisoVersionBandeja = true;
-        setTimeout(()=>showToast('⚡ Actualiza tu bandeja para que los intereses se sumen solos cada noche: Ajustes › ⚡ › "Actualizar mi bandeja"'), 2600);
+        setTimeout(()=>showToast('⚡ Actualiza tu bandeja para que los intereses se sumen solos según la frecuencia de cada cuenta: Ajustes › ⚡ › "Actualizar mi bandeja"'), 2600);
       }
       if(settings.bandejaPorAutorizar){ settings.bandejaPorAutorizar = false; saveSettingsLS(); }
       leerEstadoNocturno(j);
@@ -3166,7 +3247,14 @@ function salida_(obj) {
         c: hasOwn(settings.columnMap, c.nombre) ? settings.columnMap[c.nombre] : 0,
         s: redondear2(saldoCuenta(c.nombre)),
         t: !!c.incluirTotal,
-        e: c.rendimiento ? Number(c.rendimiento.ea) || 0 : 0
+        e: c.rendimiento ? Number(c.rendimiento.ea) || 0 : 0,
+        // Frecuencia de abono (bandeja v8): f = frecuencia, d = día, k = ancla,
+        // p = interés ganado sin abonar, x = día del próximo abono.
+        f: c.rendimiento ? c.rendimiento.frec : 'diaria',
+        d: c.rendimiento ? c.rendimiento.dia : 1,
+        k: c.rendimiento ? (c.rendimiento.ancla || '') : '',
+        p: Math.round((c.rendPend || 0) * 1e6) / 1e6,
+        x: DIA_RE.test(c.rendProx || '') ? c.rendProx : ''
       }))
     };
   }
@@ -3541,6 +3629,8 @@ function salida_(obj) {
     setSwitch('swRendimiento', false);
     setSwitch('swProgramar', false);
     document.getElementById('fieldEA').style.display = 'none';
+    ponerFrecuenciaRend('diaria', 1);
+    document.getElementById('rendNota').textContent = '';
     document.getElementById('automaticosSection').style.display = 'none';
     buildPickers({ reiniciar: true });
     renderAutomaticosList();
@@ -3553,7 +3643,71 @@ function salida_(obj) {
     const on = !isOn('swRendimiento');
     setSwitch('swRendimiento', on);
     document.getElementById('fieldEA').style.display = on ? 'block' : 'none';
+    actualizarNotaRend();
   };
+
+  // --- Frecuencia de abono de intereses en el formulario de la cuenta ---
+  document.getElementById('inRendFrec').innerHTML = REND_FRECUENCIAS.map(f=>`<option value="${f.v}">${f.t}</option>`).join('');
+  function diaRendPorDefecto(frec){
+    const hoy = new Date();
+    // Semanal: el día de hoy. Mensual en adelante: el día de hoy del mes (29, 30 y 31 → último día).
+    return frec === 'semanal' ? hoy.getDay() : (hoy.getDate() <= 28 ? hoy.getDate() : 31);
+  }
+  function ponerFrecuenciaRend(frec, dia){
+    document.getElementById('inRendFrec').value = frec;
+    const wrap = document.getElementById('rendDiaWrap');
+    const sel = document.getElementById('inRendDia');
+    const lbl = document.getElementById('lblRendDia');
+    if(frec === 'semanal'){
+      // Lunes primero, como en el calendario.
+      sel.innerHTML = [1,2,3,4,5,6,0].map(i=>`<option value="${i}">Cada ${DIAS_SEMANA[i]}</option>`).join('');
+      lbl.textContent = 'Día de la semana';
+      wrap.style.display = 'block';
+    } else if(['mensual','trimestral','semestral','anual'].includes(frec)){
+      sel.innerHTML = Array.from({length:31}, (_, i)=>i + 1).map(n=>`<option value="${n}">${n === 31 ? 'Último día del mes' : 'Día ' + n}</option>`).join('');
+      lbl.textContent = 'Día del abono';
+      wrap.style.display = 'block';
+    } else {
+      sel.innerHTML = '';
+      wrap.style.display = 'none';
+    }
+    if(sel.options.length) sel.value = String(dia);
+    if(sel.options.length && sel.selectedIndex < 0) sel.selectedIndex = 0;
+  }
+  function leerFrecuenciaRend(){
+    const frec = document.getElementById('inRendFrec').value || 'diaria';
+    const sel = document.getElementById('inRendDia');
+    const dia = sel.options.length ? Number(sel.value) : 1;
+    return { frec, dia };
+  }
+  function fechaLargaDia(k){
+    const [y, m, d] = k.split('-').map(Number);
+    return new Date(y, m - 1, d).toLocaleDateString('es-CO', { weekday:'long', day:'numeric', month:'long' });
+  }
+  // Muestra cuándo será el próximo abono (y lo ganado que falta por abonar, al editar).
+  function actualizarNotaRend(){
+    const nota = document.getElementById('rendNota');
+    if(!isOn('swRendimiento')){ nota.textContent = ''; return; }
+    const { frec, dia } = leerFrecuenciaRend();
+    const hoy = dayKey(new Date());
+    const c = editingCuentaId ? data.cuentas.find(x=>x.id === editingCuentaId) : null;
+    const r = c && c.rendimiento;
+    const mismo = r && r.frec === frec && r.dia === dia;
+    const prox = mismo && DIA_RE.test(c.rendProx || '') && c.rendProx > hoy ? c.rendProx : proxAbonoReckly(hoy, frec, dia, mismo ? (r.ancla || hoy) : hoy);
+    let txt = frec === 'diaria'
+      ? 'Los intereses se suman cada medianoche.'
+      : 'Cada día ganas intereses sobre tu saldo y se suman juntos el día del abono. Próximo abono: ' + fechaLargaDia(prox) + '.';
+    const pend = c && r ? redondear2(c.rendPend || 0) : 0;
+    if(pend > 0) txt += mismo
+      ? ' Llevas ' + fmt(pend) + ' ganados que aún no se han sumado.'
+      : ' Al guardar, los ' + fmt(pend) + ' que llevas ganados se suman hoy.';
+    nota.textContent = txt;
+  }
+  document.getElementById('inRendFrec').addEventListener('change', e=>{
+    ponerFrecuenciaRend(e.target.value, diaRendPorDefecto(e.target.value));
+    actualizarNotaRend();
+  });
+  document.getElementById('inRendDia').addEventListener('change', actualizarNotaRend);
   document.getElementById('swProgramar').onclick = ()=>{
     const on = !isOn('swProgramar');
     setSwitch('swProgramar', on);
@@ -3658,6 +3812,8 @@ function salida_(obj) {
     setSwitch('swRendimiento', !!c.rendimiento);
     document.getElementById('fieldEA').style.display = c.rendimiento ? 'block' : 'none';
     document.getElementById('inEA').value = c.rendimiento ? mostrarTasa(c.rendimiento.ea) : '';
+    ponerFrecuenciaRend(c.rendimiento ? c.rendimiento.frec : 'diaria', c.rendimiento ? c.rendimiento.dia : 1);
+    actualizarNotaRend();
     pendingAutomaticos = JSON.parse(JSON.stringify(c.automaticos || []));
     const hayAuto = pendingAutomaticos.length > 0;
     setSwitch('swProgramar', hayAuto);
@@ -3685,6 +3841,8 @@ function salida_(obj) {
     } else {
       ea = 0;
     }
+    const { frec: rendFrec, dia: rendDiaAbono } = leerFrecuenciaRend();
+    const hoyRend = dayKey(new Date());
 
     // Si el interruptor de programación está apagado, no se guardan programaciones
     // (antes seguían ejecutándose aunque el usuario lo hubiera desactivado).
@@ -3709,9 +3867,18 @@ function salida_(obj) {
       c.nombre = nombre;
       c.incluirTotal = incluirTotal;
       c.emoji = selectedEmoji; c.color = selectedColor;
-      c.rendimiento = tieneRend ? {ea: ea} : null;
+      const antes = c.rendimiento;
+      const cambioFrec = !antes || antes.frec !== rendFrec || antes.dia !== rendDiaAbono;
+      // Lo ganado y aún no abonado se suma hoy si se apaga el rendimiento o cambia la frecuencia.
+      if((!tieneRend || cambioFrec) && redondear2(c.rendPend || 0) > 0){
+        const interes = redondear2(c.rendPend);
+        c.saldoBase = redondear2(c.saldoBase + interes);
+        c.rendHist = (c.rendHist || []).concat([[hoyRend, interes]]).slice(-MAX_REND_HIST);
+      }
+      if(!tieneRend || cambioFrec){ c.rendPend = 0; c.rendProx = ''; }
+      c.rendimiento = tieneRend ? {ea: ea, frec: rendFrec, dia: rendDiaAbono, ancla: (!cambioFrec && antes && antes.ancla) || hoyRend} : null;
       // Al activar el rendimiento, empieza a contar desde hoy (no desde la creación de la cuenta).
-      if(tieneRend && !teniaRend) c.rendDia = dayKey(new Date());
+      if(tieneRend && !teniaRend) c.rendDia = hoyRend;
       c.automaticos = automaticos;
       if(oldNombre !== nombre){
         // El nombre es la "llave" de la cuenta en todos los datos: se actualiza en todos lados.
@@ -3732,10 +3899,10 @@ function salida_(obj) {
       data.cuentas.push({
         id: uid(), nombre, saldoBase: saldo, incluirTotal,
         emoji: selectedEmoji, color: selectedColor, oculto: false,
-        rendimiento: tieneRend ? {ea: ea} : null,
+        rendimiento: tieneRend ? {ea: ea, frec: rendFrec, dia: rendDiaAbono, ancla: hoyRend} : null,
         automaticos,
         lastAccrual: new Date().toISOString(),
-        rendDia: dayKey(new Date()), rendHist: [], ajusteHist: []
+        rendDia: hoyRend, rendPend: 0, rendProx: '', rendHist: [], ajusteHist: []
       });
     }
     save();
@@ -3899,9 +4066,9 @@ function salida_(obj) {
   };
 
   // ---------- Movimientos de tarjetas de crédito ----------
-  function registrarMovimientoTC(tipo, tarjeta, monto, descripcion, cuentaRelacionada, groupId, categoria){
+  function registrarMovimientoTC(tipo, tarjeta, monto, descripcion, cuentaRelacionada, groupId, categoria, compras){
     const now = new Date();
-    const m = { id: uid(), tipo, tarjeta, monto, descripcion: descripcion||'', categoria: tipo === 'Compra' ? categoriaValida('Egreso', categoria) : '', cuentaRelacionada: cuentaRelacionada||null, groupId: groupId||null, fecha: now.toISOString(), fechaLabel: todayLabel() };
+    const m = { id: uid(), tipo, tarjeta, monto, descripcion: descripcion||'', categoria: tipo === 'Compra' ? categoriaValida('Egreso', categoria) : '', cuentaRelacionada: cuentaRelacionada||null, groupId: groupId||null, fecha: now.toISOString(), fechaLabel: todayLabel(), compras: tipo === 'Pago' && Array.isArray(compras) ? compras.slice(0, 100) : [] };
     data.movimientosTC.push(m);
     save();
     encolarMovimientoSheet({ id: m.id, tipo: m.tipo, cuenta: 'TC: '+tarjeta, monto: m.monto,
@@ -3911,6 +4078,105 @@ function salida_(obj) {
     programarSync();
     return m;
   }
+
+  // ---------- Compras por pagar de una tarjeta ----------
+  // Una compra queda pagada si un pago la eligió en la lista. Los pagos hechos solo por
+  // monto (y lo que sobre de un pago con compras elegidas) cubren las compras más antiguas
+  // primero, así las compras de antes de esta función no aparecen como pendientes.
+  // Las compras a cuotas automáticas no entran: se pagan solas con su plan.
+  function comprasPendientes(tarjeta){
+    const movs = data.movimientosTC.filter(m=>m.tarjeta === tarjeta);
+    const conPlan = new Set(data.planesCuotas.filter(p=>p.tarjeta === tarjeta && p.compraId).map(p=>p.compraId));
+    const compras = movs.filter(m=>m.tipo === 'Compra' && !conPlan.has(m.id));
+    const porId = new Map(compras.map(m=>[m.id, m]));
+    const elegidas = new Set();
+    let bolsa = 0;
+    movs.filter(m=>m.tipo === 'Pago').forEach(pg=>{
+      const ids = (pg.compras || []).filter(id=>porId.has(id) && !elegidas.has(id));
+      const cubierto = ids.reduce((a, id)=>a + porId.get(id).monto, 0);
+      ids.forEach(id=>elegidas.add(id));
+      bolsa += Math.max(0, pg.monto - cubierto);
+    });
+    // Lo que las cuotas automáticas ya pagaron no cubre compras sueltas.
+    data.planesCuotas.filter(p=>p.tarjeta === tarjeta).forEach(p=>{
+      const compra = data.movimientosTC.find(m=>m.id === p.compraId);
+      const capital = (p.capitalCuota || p.montoCuota) * p.cuotasPagadas;
+      bolsa -= compra ? Math.min(compra.monto, capital) : capital;
+    });
+    bolsa = Math.max(0, redondear2(bolsa));
+    const pendientes = [];
+    compras.filter(m=>!elegidas.has(m.id))
+      .sort((a, b)=>new Date(a.fecha) - new Date(b.fecha))
+      .forEach(m=>{
+        if(bolsa >= m.monto - 0.005){ bolsa = redondear2(bolsa - m.monto); return; }
+        pendientes.push({ m, falta: redondear2(m.monto - bolsa) });
+        bolsa = 0;
+      });
+    return pendientes.reverse().slice(0, 100); // las más recientes primero
+  }
+
+  const pendSel = new Map(); // id de compra → monto que se paga de ella
+  function pintarComprasPendientes(){
+    const field = document.getElementById('fieldComprasPend');
+    if(tcTipoSel !== 'Pago'){ field.style.display = 'none'; pendSel.clear(); return; }
+    const tarjeta = document.getElementById('inMovTCTarjeta').value;
+    const lista = tarjeta ? comprasPendientes(tarjeta) : [];
+    // Si cambió la tarjeta, se olvidan las compras elegidas de la otra.
+    const ids = new Set(lista.map(x=>x.m.id));
+    [...pendSel.keys()].forEach(id=>{ if(!ids.has(id)) pendSel.delete(id); });
+    field.style.display = 'block';
+    const box = document.getElementById('pendLista');
+    box.textContent = '';
+    if(!lista.length){
+      box.innerHTML = '<div class="pend-vacio">Esta tarjeta no tiene compras por pagar. Puedes registrar el pago escribiendo el monto.</div>';
+      pintarResumenPend();
+      return;
+    }
+    lista.forEach(({ m, falta })=>{
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'pend-item' + (pendSel.has(m.id) ? ' sel' : '');
+      b.setAttribute('aria-pressed', pendSel.has(m.id) ? 'true' : 'false');
+      const cat = CATEGORIAS_EGRESO.find(c=>c.v === m.categoria);
+      b.innerHTML = `<div class="pi-top"><span>${cat ? cat.e : '🧾'}</span><span>${escapeHtml(m.fechaLabel || dayKey(m.fecha))}</span></div>
+        <div class="pi-desc">${escapeHtml(m.descripcion) || 'Compra'}</div>
+        <div class="pi-monto">${fmt(falta)}</div>
+        ${falta < m.monto - 0.005 ? `<div class="pi-parcial">de ${fmt(m.monto)} · abonada</div>` : ''}
+        <span class="pi-check">${pendSel.has(m.id) ? '✓' : ''}</span>`;
+      b.onclick = ()=>{
+        if(pendSel.has(m.id)) pendSel.delete(m.id); else pendSel.set(m.id, falta);
+        pintarComprasPendientes();
+        // El monto se llena con la suma de lo elegido (se puede corregir a mano después).
+        const suma = redondear2([...pendSel.values()].reduce((a, v)=>a + v, 0));
+        const inM = document.getElementById('inMovTCMonto');
+        inM.value = montoAInput(suma);
+        pintarResumenPend();
+      };
+      box.appendChild(b);
+    });
+    pintarResumenPend();
+  }
+  function pintarResumenPend(){
+    const res = document.getElementById('pendResumen');
+    res.textContent = '';
+    const n = pendSel.size;
+    const txt = document.createElement('span');
+    if(!n){
+      txt.textContent = document.getElementById('pendLista').querySelector('.pend-item') ? 'Toca las compras que vas a pagar, o escribe el monto.' : '';
+      res.appendChild(txt);
+      return;
+    }
+    const suma = redondear2([...pendSel.values()].reduce((a, v)=>a + v, 0));
+    const escrito = currencyValue(document.getElementById('inMovTCMonto'));
+    txt.textContent = (n === 1 ? '1 compra' : n + ' compras') + ' · ' + fmt(suma) + (escrito && Math.abs(escrito - suma) > 0.005 ? ' · el monto escrito es distinto' : '');
+    const quitar = document.createElement('button');
+    quitar.type = 'button';
+    quitar.textContent = 'Quitar selección';
+    quitar.onclick = ()=>{ pendSel.clear(); document.getElementById('inMovTCMonto').value = ''; pintarComprasPendientes(); };
+    res.append(txt, quitar);
+  }
+  document.getElementById('inMovTCTarjeta').addEventListener('change', pintarComprasPendientes);
+  document.getElementById('inMovTCMonto').addEventListener('input', pintarResumenPend);
 
   function actualizarCuotaPreview(){
     const monto = currencyValue(document.getElementById('inMovTCMonto'));
@@ -3945,6 +4211,8 @@ function salida_(obj) {
     document.getElementById('inCompraFecha').value = '';
     document.getElementById('inCompraEA').value = '';
     document.getElementById('cuotaPreview').textContent = '';
+    pendSel.clear();
+    pintarComprasPendientes();
     toggleOverlay('overlayMovTC', true);
   };
   document.getElementById('cancelMovTC').onclick = ()=>toggleOverlay('overlayMovTC', false);
@@ -3956,6 +4224,7 @@ function salida_(obj) {
     document.getElementById('fieldPagoCuenta').style.display = 'none';
     document.getElementById('fieldCategoriaTC').style.display = 'block';
     document.getElementById('compraProgramarBlock').style.display = data.cuentas.length ? 'block' : 'none';
+    pintarComprasPendientes();
   };
   document.getElementById('tcTipoPago').onclick = ()=>{
     tcTipoSel = 'Pago';
@@ -3965,6 +4234,7 @@ function salida_(obj) {
     document.getElementById('fieldCategoriaTC').style.display = 'none'; // los pagos no tienen categoría
     document.getElementById('fieldPagoCuenta').style.display = data.cuentas.length ? 'block' : 'none';
     if(!data.cuentas.length) showToast('Necesitas al menos una cuenta creada para registrar un pago');
+    pintarComprasPendientes();
   };
   document.getElementById('swProgramarCompra').onclick = ()=>{
     const on = !isOn('swProgramarCompra');
@@ -3996,10 +4266,17 @@ function salida_(obj) {
         return;
       }
       const linkId = uid();
-      registrarMovimiento('Egreso', cuentaPago, monto, 'Pago tarjeta ' + tarjeta + (descripcion ? ' · '+descripcion : ''), linkId);
-      registrarMovimientoTC('Pago', tarjeta, monto, descripcion, cuentaPago, linkId);
+      // Compras elegidas en la lista (solo las que siguen pendientes en esta tarjeta).
+      const vigentes = new Map(comprasPendientes(tarjeta).map(x=>[x.m.id, x.m]));
+      const compras = [...pendSel.keys()].filter(id=>vigentes.has(id));
+      const desc = descripcion || (compras.length ? ('Pago de ' + compras.map(id=>vigentes.get(id).descripcion || 'compra').join(', ')).slice(0, 200) : '');
+      registrarMovimiento('Egreso', cuentaPago, monto, 'Pago tarjeta ' + tarjeta + (desc ? ' · '+desc : ''), linkId);
+      registrarMovimientoTC('Pago', tarjeta, monto, desc, cuentaPago, linkId, '', compras);
+      pendSel.clear();
       toggleOverlay('overlayMovTC', false);
-      showToast('Pago registrado: cupo liberado y descontado de '+cuentaPago);
+      showToast(compras.length
+        ? 'Pago registrado: ' + (compras.length === 1 ? '1 compra pagada' : compras.length + ' compras pagadas') + ' y descontado de ' + cuentaPago
+        : 'Pago registrado: cupo liberado y descontado de ' + cuentaPago);
       return;
     }
 
@@ -4110,14 +4387,17 @@ function salida_(obj) {
     const esEntrada = m.tipo === 'Ingreso' || m.tipo === 'Pago';
     document.getElementById('detTitulo').textContent = m.tipo + (origen === 'tc' ? ' de tarjeta' : '');
     const monto = document.getElementById('detMonto');
-    monto.textContent = montoOculto(origen, m) ? '••••' : (esEntrada ? '+ ' : '− ') + fmt(m.monto);
+    // Los montos de los movimientos siempre se ven: el ojo solo oculta los saldos de las cuentas.
+    monto.textContent = (esEntrada ? '+ ' : '− ') + fmt(m.monto);
     monto.className = 'det-monto num ' + (esEntrada ? 'in' : 'out');
     const filas = [
       [origen === 'tc' ? 'Tarjeta' : 'Cuenta', origen === 'tc' ? m.tarjeta : m.cuenta],
       ['Fecha', new Date(m.fecha).toLocaleString('es-CO', {day:'2-digit', month:'long', year:'numeric', hour:'2-digit', minute:'2-digit'})],
       ['Categoría', m.categoria || ''],
       ['Descripción', m.descripcion || ''],
-      ['Cuenta origen', m.cuentaRelacionada || '']
+      ['Cuenta origen', m.cuentaRelacionada || ''],
+      ['Compras pagadas', origen === 'tc' && m.tipo === 'Pago' && m.compras && m.compras.length
+        ? m.compras.map(id=>{ const c = data.movimientosTC.find(x=>x.id === id); return c ? (c.descripcion || 'Compra') + ' (' + fmt(c.monto) + ')' : null; }).filter(Boolean).join(', ') : '']
     ].filter(f=>f[1]);
     const box = document.getElementById('detFilas');
     box.textContent = '';
@@ -4231,6 +4511,7 @@ function salida_(obj) {
     const viejo = m.id;
     m.id = uid();
     data.planesCuotas.forEach(p=>{ if(p.compraId === viejo) p.compraId = m.id; });
+    data.movimientosTC.forEach(x=>{ if(x.tipo === 'Pago' && x.compras && x.compras.includes(viejo)) x.compras = x.compras.map(c=>c === viejo ? m.id : c); });
     quitarDeSheet(viejo);
     if(esTC) encolarMovimientoTCSheet(m); else encolarMovimientoSheet(m);
   }
