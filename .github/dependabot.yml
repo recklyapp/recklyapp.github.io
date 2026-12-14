@@ -1,0 +1,8 @@
+# Dependabot solo lee este archivo en .github/dependabot.yml (con punto).
+# Chart.js va copiado en vendor/ y Dependabot no lo vigila: revisar su versión a mano.
+version: 2
+updates:
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"

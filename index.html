@@ -1,0 +1,1306 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<title>Reckly</title>
+
+<link rel="manifest" href="manifest.json">
+<link rel="apple-touch-icon" href="icon-180.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<!-- Barra de estado opaca: el contenido empieza debajo de la hora. Con "black-translucent" el
+     contenido pasaba por debajo del reloj y iOS lo difuminaba (efecto de borde del sistema). -->
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="Reckly">
+<meta name="theme-color" content="#f0f3f7">
+<meta name="format-detection" content="telephone=no">
+<!--
+  Política de seguridad de contenido (CSP). Principio: solo lo estrictamente necesario.
+  - script-src: el código propio + ÚNICAMENTE el archivo de Google Identity Services (ruta exacta).
+    Chart.js se sirve desde este mismo repositorio (vendor/) con SRI: ya no se confía en ningún CDN.
+  - Sin fuentes externas (se usa la fuente del sistema): cero peticiones a Google Fonts.
+  - connect-src: solo las APIs de Google que usa la app y la bandeja del Atajo (Apps Script).
+  - Sin 'unsafe-inline' ni 'unsafe-eval' para scripts. 'unsafe-inline' en estilos es un riesgo
+    residual documentado en SECURITY.md (atributos style en el HTML).
+  frame-ancestors no funciona en <meta>; está en _headers para cuando haya hosting con headers.
+-->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' https://accounts.google.com/gsi/client https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.5.1/chart.umd.min.js; connect-src 'self' https://sheets.googleapis.com https://script.googleapis.com https://www.googleapis.com https://oauth2.googleapis.com https://accounts.google.com/gsi/ https://script.google.com https://script.googleusercontent.com; style-src 'self' 'unsafe-inline' https://accounts.google.com/gsi/style; img-src 'self'; font-src 'none'; frame-src https://accounts.google.com/gsi/; object-src 'none'; media-src 'none'; worker-src 'none'; manifest-src 'self'; base-uri 'none'; form-action 'none'; upgrade-insecure-requests">
+<meta name="referrer" content="strict-origin-when-cross-origin">
+<meta http-equiv="Permissions-Policy" content="camera=(), microphone=(), geolocation=(), payment=(), usb=()">
+
+<script src="https://accounts.google.com/gsi/client" async defer referrerpolicy="strict-origin-when-cross-origin"></script>
+<!-- Chart.js 4.5.1 servido desde este repositorio + Subresource Integrity (mismo hash publicado por cdnjs). -->
+<script src="vendor/chart.umd.min.js" integrity="sha512-WoViKhKD4qI2WruSZqv9+kvM4WfFhUMQCLN4QlDTt5aU56fLQy2gYoxWIqlEnXqJy/+Ac5q/hk1oWfqnMDhwMA=="></script>
+<style>
+  :root{
+    --ink:#152238; --ink-soft:#3c4a63; --paper:#f0f3f7; --card:#ffffff; --line:#e4e8f0;
+    --mint:#2dd4a7; --mint-deep:#159a80; --mint-soft:#d9f5ec;
+    --up:#159a80; --up-soft:#d9f5ec;
+    --down:#c1443c; --down-soft:#fbe6e4; --radius:16px;
+  }
+  *{box-sizing:border-box; -webkit-tap-highlight-color:transparent;}
+  button, input, select, textarea{ font-family:inherit; }
+  html,body{margin:0; padding:0; background:var(--paper); overscroll-behavior-y:none; font-family:-apple-system,BlinkMacSystemFont,'SF Pro Text','Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif;}
+  .app{
+    font-family:-apple-system,BlinkMacSystemFont,'SF Pro Text','Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif; color:var(--ink);
+    max-width:480px; margin:0 auto;
+    /* 26px arriba: en el iPhone (iOS 26) el sistema difumina una franja fina justo debajo de
+       la hora; con este margen el logo y los botones quedan fuera de ella y se ven nítidos. */
+    padding:calc(26px + env(safe-area-inset-top)) 14px 96px;
+    /* dvh: alto real de la pantalla en Android (sin contar barras que aparecen y desaparecen). */
+    min-height:100vh; min-height:100dvh; background:var(--paper);
+  }
+  .num{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif; font-variant-numeric:tabular-nums; font-feature-settings:'tnum' 1;}
+
+  /* iPhone (barra de estado transparente): franja fija detrás de la hora y la batería,
+     del color del fondo, para que el contenido no pase "cortado" por debajo del reloj. */
+  .barra-estado{position:fixed; top:0; left:0; right:0; height:env(safe-area-inset-top, 0px); background:var(--paper); z-index:45; pointer-events:none;}
+  /* Encabezado en su posición normal (no fijo): así nunca queda en la zona superior donde
+     iOS aplica su efecto de difuminado. */
+  header.top{display:flex; align-items:center; justify-content:space-between; gap:8px; margin:4px 0 12px;}
+  header.top .brand{display:flex; align-items:center; gap:8px;}
+  header.top .brand-badge{width:32px; height:32px; border-radius:10px; background:var(--ink); display:flex; align-items:center; justify-content:center; font-size:15px; line-height:1; color:var(--mint); font-weight:800; flex-shrink:0;}
+  header.top h1{font-size:16px; font-weight:800; letter-spacing:-.01em; color:var(--ink); margin:0;}
+  /* Botones del encabezado: iconos de línea propios (SVG), mismo trazo y tamaño en
+     cualquier teléfono, color tinta suave, sombra muy leve y respuesta táctil. */
+  .icon-btn{
+    position:relative; width:40px; height:40px; padding:0; border-radius:13px;
+    border:1px solid var(--line); background:var(--card); color:var(--ink-soft);
+    display:flex; align-items:center; justify-content:center; cursor:pointer; flex-shrink:0;
+    box-shadow:0 1px 1px rgba(21,34,56,.05);
+    -webkit-appearance:none; appearance:none; -webkit-tap-highlight-color:transparent;
+    transition:transform .12s ease, background-color .15s ease, color .15s ease, border-color .15s ease, box-shadow .15s ease;
+  }
+  .icon-btn svg{width:19px; height:19px; fill:none; stroke:currentColor; stroke-width:1.9; stroke-linecap:round; stroke-linejoin:round; pointer-events:none;}
+  .icon-btn:active{transform:scale(.93); background:var(--paper); box-shadow:none;}
+  .icon-btn:focus-visible{outline:2px solid var(--mint-deep); outline-offset:2px;}
+  @media (hover:hover){ .icon-btn:hover{color:var(--ink); border-color:rgba(21,34,56,.14);} }
+  .icon-btn.girando svg{animation:icono-girar .7s cubic-bezier(.4,0,.2,1);}
+  @keyframes icono-girar{to{transform:rotate(360deg);}}
+  @media (prefers-reduced-motion:reduce){ .icon-btn, .icon-btn.girando svg{transition:none; animation:none;} }
+  .hdr-actions{display:flex; gap:8px;}
+  /* Teléfonos angostos (iPhone SE, 320 px): botones un poco más pequeños para que quepan los 5. */
+  @media (max-width:370px){
+    .hdr-actions{gap:5px;}
+    .icon-btn{width:35px; height:35px; border-radius:11px;}
+    .icon-btn svg{width:17px; height:17px;}
+    header.top h1{font-size:15px;}
+  }
+
+  .banner{
+    background:var(--mint-soft); border:1px solid var(--mint-deep); border-radius:12px; padding:10px 12px;
+    display:flex; align-items:center; justify-content:space-between; gap:10px; margin-bottom:12px; font-size:12.5px; color:#0d6650;
+  }
+  .banner button{
+    background:var(--ink); color:#fff; border:none; padding:8px 12px; border-radius:8px; font-size:12px; font-weight:700; cursor:pointer; flex-shrink:0;
+  }
+
+  .ticker{background:linear-gradient(150deg, var(--ink) 45%, #0f3d34); color:#fff; border-radius:var(--radius); padding:18px; margin-bottom:14px; position:relative; overflow:hidden; box-shadow:0 10px 24px rgba(21,34,56,.18);}
+  .ticker::after{content:""; position:absolute; right:-40px; top:-50px; width:150px; height:150px; border-radius:50%; background:radial-gradient(circle, rgba(45,212,167,.32), transparent 70%); pointer-events:none;}
+  .ticker-row{display:flex; align-items:flex-start; justify-content:space-between; position:relative; z-index:1;}
+  .ticker .clickable{cursor:pointer;}
+  .ticker .label{font-size:10.5px; letter-spacing:.1em; text-transform:uppercase; opacity:.65; margin-bottom:4px; display:flex; align-items:center; gap:5px;}
+  .ticker .label .chev{opacity:.6; font-size:9px;}
+  .ticker .total{font-size:30px; font-weight:700; letter-spacing:-.02em;}
+  .ticker .sub{font-size:11.5px; opacity:.6; margin-top:5px;}
+  /* Ver / ocultar saldos: iconos de línea (ojo y ojo tachado) en lugar de emojis. */
+  .eye-btn{background:rgba(255,255,255,.12); border:1px solid rgba(255,255,255,.16); width:36px; height:36px; padding:0; border-radius:11px; color:rgba(255,255,255,.92); cursor:pointer; flex-shrink:0; display:flex; align-items:center; justify-content:center; transition:background-color .15s ease, transform .12s ease;}
+  .eye-btn:active{background:rgba(255,255,255,.22); transform:scale(.93);}
+  .graf-eye{width:32px; height:32px; padding:0; border-radius:10px; border:1px solid var(--line); background:var(--card); color:var(--ink-soft); cursor:pointer; display:flex; align-items:center; justify-content:center; margin:-6px 0; transition:background-color .15s ease, transform .12s ease;}
+  .graf-eye:active{transform:scale(.94);}
+  .graf-eye svg{width:17px; height:17px;}
+  .eye-btn svg, .graf-eye svg, .cuenta-eye svg{fill:none; stroke:currentColor; stroke-width:1.9; stroke-linecap:round; stroke-linejoin:round; pointer-events:none;}
+  .eye-btn svg{width:18px; height:18px;}
+
+  .section-title{font-size:11.5px; font-weight:700; text-transform:uppercase; letter-spacing:.06em; color:var(--ink-soft); margin:18px 2px 9px; display:flex; justify-content:space-between; align-items:center;}
+
+  .cuentas{display:grid; grid-template-columns:1fr 1fr; gap:9px;}
+  .cuenta-card{
+    background:var(--card); border:1px solid var(--line); border-radius:14px; padding:12px 12px 11px;
+    display:flex; flex-direction:column; gap:7px; cursor:pointer; position:relative;
+    box-shadow:0 1px 3px rgba(21,34,56,.05); transition:background .15s, border-color .15s;
+  }
+  /* Las tarjetas se ven igual sumen o no al total. Se pueden reordenar manteniéndolas presionadas. */
+  .cuenta-card{-webkit-user-select:none; user-select:none; -webkit-touch-callout:none;}
+  .cuenta-card.arrastrando{position:relative; z-index:20; pointer-events:none; box-shadow:0 16px 32px rgba(21,34,56,.22); transition:none;}
+  .reordenando .cuenta-card:not(.arrastrando){transition:transform .15s ease;}
+  .cuenta-card .crow{display:flex; align-items:center; justify-content:space-between;}
+  .cuenta-badge{width:28px; height:28px; border-radius:9px; display:flex; align-items:center; justify-content:center; font-size:14.5px; flex-shrink:0;}
+  .cuenta-eye{width:30px; height:30px; padding:0; border-radius:9px; border:none; background:transparent; cursor:pointer; color:var(--ink-soft); opacity:.75; flex-shrink:0; position:relative; z-index:2; pointer-events:auto; display:flex; align-items:center; justify-content:center; transition:background-color .15s ease, opacity .15s ease;}
+  .cuenta-eye svg{width:17px; height:17px;}
+  .cuenta-eye:active{background:rgba(21,34,56,.06); opacity:1;}
+  .cuenta-card .nombre{font-size:12px; font-weight:700; color:var(--ink-soft); white-space:nowrap; overflow:hidden; text-overflow:ellipsis;}
+  .cuenta-card .saldo{font-size:16.5px; font-weight:700;}
+  .cuenta-card .badge{font-size:9px; background:var(--up-soft); color:var(--up); padding:2px 6px; border-radius:6px; font-weight:700; align-self:flex-start;}
+  .cuenta-card.add{align-items:center; justify-content:center; color:var(--mint-deep); border-style:dashed; border-color:var(--mint-soft); font-size:22px; min-height:74px; box-shadow:none;}
+
+  .mov-list{display:flex; flex-direction:column; gap:7px;}
+  .mov-item{background:var(--card); border:1px solid var(--line); border-radius:14px; padding:11px 12px; display:flex; align-items:center; gap:10px; box-shadow:0 1px 3px rgba(21,34,56,.05);}
+  .mov-icon{width:32px; height:32px; border-radius:10px; display:flex; align-items:center; justify-content:center; font-size:14px; font-weight:700; flex-shrink:0;}
+  .mov-icon.in{background:var(--up-soft); color:var(--up);}
+  .mov-icon.out{background:var(--down-soft); color:var(--down);}
+  .mov-mid{flex:1; min-width:0;}
+  .mov-desc{font-size:13px; font-weight:700; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;}
+  .mov-meta{font-size:11px; color:var(--ink-soft); margin-top:1px;}
+  .mov-amt{font-size:13.5px; font-weight:700; flex-shrink:0;}
+  .mov-amt.in{color:var(--up);} .mov-amt.out{color:var(--down);}
+  .mov-swipe{position:relative; border-radius:14px; overflow:hidden;}
+  .mov-swipe .mov-item{position:relative; z-index:1; touch-action:pan-y; user-select:none; -webkit-user-select:none; -webkit-touch-callout:none; cursor:pointer; will-change:transform;}
+  .mov-swipe.arrastrando .mov-item{transition:none;}
+  .mov-del{position:absolute; inset:1px; border:none; border-radius:13px; background:var(--down); color:#fff; font-size:11.5px; font-weight:700; display:flex; align-items:center; justify-content:flex-end; padding:0 24px 0 14px; cursor:pointer; visibility:hidden; white-space:nowrap; font-family:inherit; transition:background-color .15s ease;}
+  .mov-del-lbl{display:flex; flex-direction:column; align-items:center; gap:3px; opacity:var(--p, 0); transform:scale(calc(.75 + .25 * var(--p, 0)));}
+  .mov-del-lbl svg{width:19px; height:19px; fill:none; stroke:currentColor; stroke-width:2; stroke-linecap:round; stroke-linejoin:round;}
+  .mov-swipe.completo .mov-del{background:#a8322b;}
+  .mov-swipe.arrastrando .mov-del, .mov-swipe.abierto .mov-del, .mov-swipe.cerrando .mov-del{visibility:visible;}
+  /* Deslizar a la derecha: aparece "Editar" a la izquierda (azul). */
+  .mov-edit{position:absolute; inset:1px; border:none; border-radius:13px; background:#3b6fd8; color:#fff; font-size:11.5px; font-weight:700; display:flex; align-items:center; justify-content:flex-start; padding:0 14px 0 24px; cursor:pointer; visibility:hidden; white-space:nowrap; font-family:inherit; transition:background-color .15s ease;}
+  .mov-edit-lbl{display:flex; flex-direction:column; align-items:center; gap:3px; opacity:var(--pe, 0); transform:scale(calc(.75 + .25 * var(--pe, 0)));}
+  .mov-edit-lbl svg{width:19px; height:19px; fill:none; stroke:currentColor; stroke-width:2; stroke-linecap:round; stroke-linejoin:round;}
+  .mov-swipe.listo-editar .mov-edit{background:#2a55b0;}
+  .mov-swipe.editando .mov-edit{visibility:visible;}
+  .mov-swipe.editando .mov-del{visibility:hidden;}
+  .det-monto{font-size:28px; font-weight:800; margin:-4px 0 14px;}
+  .det-monto.in{color:var(--up);} .det-monto.out{color:var(--down);}
+  .det-filas{background:var(--card); border:1px solid var(--line); border-radius:12px; padding:2px 12px;}
+  .det-fila{display:flex; justify-content:space-between; gap:12px; padding:10px 0; border-bottom:1px solid var(--line); font-size:13px;}
+  .det-fila:last-child{border-bottom:none;}
+  .det-fila span:first-child{color:var(--ink-soft); flex-shrink:0;}
+  .det-fila span:last-child{font-weight:600; text-align:right; word-break:break-word;}
+  .empty{color:var(--ink-soft); font-size:12.5px; text-align:center; padding:22px 10px; border:1px dashed var(--line); border-radius:14px;}
+
+  .fab{
+    position:fixed; left:50%; transform:translateX(-50%); bottom:calc(16px + env(safe-area-inset-bottom));
+    background:var(--mint-deep); color:#fff; border:none; border-radius:999px; padding:14px 24px; font-size:14px; font-weight:700;
+    box-shadow:0 10px 22px rgba(21,154,128,.35); display:flex; align-items:center; gap:8px; cursor:pointer;
+    max-width:440px; width:calc(100% - 28px); justify-content:center;
+  }
+  .fab:active{filter:brightness(.95); transform:translateX(-50%) scale(.98);}
+
+  /* iPhone (iOS 26): Safari pinta la franja de la hora con el color de fondo de los elementos
+     fijos que tocan el borde de arriba, AUNQUE estén ocultos (opacity:0). Por eso las ventanas
+     ocultas no tienen fondo ni se muestran (visibility): así la franja queda del color de la app. */
+  .sheet-overlay{position:fixed; inset:0; background:transparent; display:flex; align-items:flex-end; justify-content:center; opacity:0; visibility:hidden; pointer-events:none; transition:opacity .18s ease, background-color .18s ease, visibility 0s linear .18s; z-index:50;}
+  .sheet-overlay.show{background:rgba(21,34,56,.45); opacity:1; visibility:visible; pointer-events:auto; transition:opacity .18s ease, background-color .18s ease;}
+  .sheet{background:var(--paper); width:100%; max-width:480px; border-radius:20px 20px 0 0; padding:18px 16px calc(18px + env(safe-area-inset-bottom)); transform:translateY(100%); transition:transform .22s ease; max-height:85vh; overflow-y:auto;}
+  .sheet-overlay.show .sheet{transform:translateY(0);}
+  .sheet h2{font-size:16px; margin:0 0 14px; font-weight:800;}
+  .field{margin-bottom:12px;}
+  .field label{display:block; font-size:11px; font-weight:700; text-transform:uppercase; letter-spacing:.05em; color:var(--ink-soft); margin-bottom:5px;}
+  .field input, .field select{width:100%; padding:12px 12px; border-radius:11px; border:1px solid var(--line); background:var(--card); font-size:15px; color:var(--ink); font-family:inherit;}
+  .field input.num-input{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif; font-variant-numeric:tabular-nums;}
+  .toggle2{display:flex; gap:8px;}
+  .toggle2 button{flex:1; padding:11px; border-radius:11px; border:1px solid var(--line); background:var(--card); font-size:13.5px; font-weight:700; color:var(--ink-soft); cursor:pointer;}
+  .toggle2 button.sel.in{background:var(--up-soft); border-color:var(--up); color:var(--up);}
+  .toggle2 button.sel.out{background:var(--down-soft); border-color:var(--down); color:var(--down);}
+  .sheet-actions{display:flex; gap:9px; margin-top:6px;}
+  .btn{flex:1; padding:13px; border-radius:11px; border:none; font-size:14px; font-weight:700; cursor:pointer;}
+  .btn.primary{background:var(--ink); color:#fff;}
+  .btn.ghost{background:var(--card); color:var(--ink-soft); border:1px solid var(--line);}
+  .btn.danger{background:var(--down-soft); color:var(--down);}
+  .btn:disabled{opacity:.4;}
+  .btn:active{filter:brightness(.95);}
+
+  .swrow{display:flex; align-items:center; justify-content:space-between; padding:10px 0; border-bottom:1px solid var(--line);}
+  .swrow:last-child{border-bottom:none;}
+  .swrow .swlabel{font-size:13.5px; font-weight:600;}
+  .swtoggle{width:44px; height:26px; border-radius:999px; background:var(--line); position:relative; cursor:pointer; transition:background .15s; flex-shrink:0;}
+  .swtoggle.on{background:var(--up);}
+  .swtoggle .knob{position:absolute; top:3px; left:3px; width:20px; height:20px; border-radius:50%; background:#fff; transition:left .15s; box-shadow:0 1px 3px rgba(0,0,0,.25);}
+  .swtoggle.on .knob{left:21px;}
+
+  .picker-row{display:flex; flex-wrap:wrap; gap:7px; margin-bottom:10px;}
+  .apariencia-btn{width:100%; display:flex; align-items:center; gap:11px; padding:9px 12px; border-radius:11px; border:1px solid var(--line); background:var(--card); cursor:pointer; font-family:inherit; text-align:left; -webkit-appearance:none; appearance:none;}
+  .apariencia-prev{width:34px; height:34px; border-radius:10px; border:1.5px solid var(--line); background:var(--paper); display:flex; align-items:center; justify-content:center; font-size:18px; flex-shrink:0;}
+  .apariencia-prev.vacia{border-style:dashed;}
+  .apariencia-txt{flex:1; font-size:14px; font-weight:600; color:var(--ink);}
+  .apariencia-chev{width:18px; height:18px; fill:none; stroke:var(--ink-soft); stroke-width:2; stroke-linecap:round; stroke-linejoin:round; transition:transform .2s ease; flex-shrink:0;}
+  .apariencia-btn[aria-expanded="true"] .apariencia-chev{transform:rotate(180deg);}
+  .apariencia-btn[aria-expanded="true"]{border-color:var(--mint-deep);}
+  .apariencia-panel{margin-top:8px; padding:12px; border:1px solid var(--line); border-radius:12px; background:var(--paper);}
+  .apariencia-panel[hidden]{display:none;}
+  .apariencia-sub{font-size:11px; font-weight:700; text-transform:uppercase; letter-spacing:.05em; color:var(--ink-soft); margin:0 0 7px;}
+  .emoji-tabs{display:flex; gap:6px; overflow-x:auto; padding-bottom:8px; margin-bottom:4px; scrollbar-width:none; -webkit-overflow-scrolling:touch;}
+  .emoji-tabs::-webkit-scrollbar{display:none;}
+  .emoji-tab{flex-shrink:0; border:1px solid var(--line); background:var(--card); color:var(--ink-soft); font-size:12px; font-weight:700; padding:6px 11px; border-radius:999px; cursor:pointer; font-family:inherit;}
+  .emoji-tab.sel{background:var(--ink); border-color:var(--ink); color:#fff;}
+  .apariencia-panel .picker-row{display:grid; grid-template-columns:repeat(auto-fill, minmax(36px, 1fr)); gap:7px; margin-bottom:12px;}
+  .apariencia-panel .picker-row.colores{grid-template-columns:repeat(auto-fill, minmax(30px, 1fr)); gap:8px 6px;}
+  .apariencia-panel .color-opt{justify-self:center;}
+  .apariencia-quitar{background:none; border:none; padding:2px 0; color:var(--ink-soft); font-size:12px; font-weight:600; text-decoration:underline; cursor:pointer; font-family:inherit;}
+  .emoji-opt{width:36px; height:36px; border-radius:10px; background:var(--card); border:1px solid var(--line); display:flex; align-items:center; justify-content:center; font-size:17px; cursor:pointer; padding:0; font-family:inherit;}
+  .emoji-opt.sel{border-color:var(--mint-deep); background:var(--mint-soft); box-shadow:0 0 0 1px var(--mint-deep) inset;}
+  .color-opt{width:28px; height:28px; border-radius:50%; cursor:pointer; border:2px solid transparent; box-shadow:0 0 0 1px var(--line); padding:0; -webkit-appearance:none; appearance:none;}
+  .color-opt.sel{border-color:#fff; box-shadow:0 0 0 2px var(--ink);}
+
+  .toast{position:fixed; top:calc(14px + env(safe-area-inset-top)); left:50%; transform:translateX(-50%) translateY(-140%); opacity:0; visibility:hidden; pointer-events:none; z-index:60; background:var(--ink); color:#fff; font-size:12.5px; font-weight:600; padding:9px 16px; border-radius:16px; transition:transform .25s ease, opacity .25s ease, visibility 0s linear .25s; white-space:normal; max-width:88vw; text-align:center; line-height:1.4;}
+  .toast.show{transform:translateX(-50%) translateY(0); opacity:1; visibility:visible; pointer-events:auto; transition:transform .25s ease, opacity .25s ease;}
+
+  .status-line{font-size:11.5px; color:var(--ink-soft); display:flex; align-items:center; gap:6px; margin-bottom:14px;}
+  .dot{width:7px; height:7px; border-radius:50%; background:var(--down); flex-shrink:0;}
+  .dot.on{background:var(--up);}
+  .status-line.err{cursor:pointer; text-decoration:underline;}
+
+  /* Bloqueo: mientras está bloqueada, nada de la app es visible ni interactivo. */
+  .lock-screen{position:fixed; inset:0; z-index:95; display:none; align-items:center; justify-content:center; padding:24px; background:linear-gradient(160deg, var(--ink) 40%, #0f3d34);}
+  html.bloqueada .lock-screen{display:flex;}
+  html.bloqueada #app, html.bloqueada .sheet-overlay:not(.secreto-overlay), html.bloqueada .error-overlay, html.bloqueada .toast{visibility:hidden !important;}
+  /* Privacidad al salir de la app (vista previa del selector de apps): en vez de difuminar
+     el contenido (en Android el difuminado dejaba bordes blancos, como recortado), se muestra
+     una pantalla limpia de marca que cubre todo. Sin fondo mientras está oculta: en iOS 26 un
+     elemento fijo pegado arriba tiñe la barra de estado aunque sea invisible. */
+  .privacy-cover{position:fixed; inset:0; z-index:96; display:none; flex-direction:column; align-items:center; justify-content:center; gap:12px; pointer-events:none;}
+  html.privacidad .privacy-cover{display:flex; background:linear-gradient(160deg, var(--ink) 40%, #0f3d34);}
+  .privacy-cover img{width:76px; height:76px; border-radius:20px; box-shadow:0 10px 30px rgba(0,0,0,.35);}
+  .privacy-cover span{color:#fff; font-size:17px; font-weight:800; letter-spacing:-.01em; opacity:.92;}
+  html.privacidad #app, html.privacidad .sheet-overlay, html.privacidad .error-overlay, html.privacidad .toast{visibility:hidden !important;}
+  .lock-box{width:100%; max-width:320px; text-align:center; color:#fff; display:flex; flex-direction:column; gap:12px;}
+  .lock-logo{width:56px; height:56px; border-radius:16px; background:rgba(255,255,255,.1); color:var(--mint); font-size:26px; font-weight:800; display:flex; align-items:center; justify-content:center; margin:0 auto 6px;}
+  .lock-box h2{margin:0; font-size:19px;}
+  .lock-box p{margin:0 0 6px; opacity:.7; font-size:13px;}
+  .lock-box input{width:100%; padding:14px; border-radius:12px; border:1px solid rgba(255,255,255,.25); background:rgba(255,255,255,.08); color:#fff; font-size:22px; letter-spacing:.35em; text-align:center;}
+  .lock-box .btn.ghost{background:rgba(255,255,255,.1); color:#fff; border-color:rgba(255,255,255,.2);}
+  .lock-box .btn.primary{background:var(--mint-deep);}
+  .lock-msg{min-height:18px; font-size:12.5px; color:#ffb4ae; line-height:1.4;}
+  .sheet .lock-msg{color:var(--down); margin:-4px 0 8px;}
+  .lock-olvide{background:none; border:none; color:rgba(255,255,255,.6); font-size:12px; text-decoration:underline; cursor:pointer; margin-top:6px;}
+  .secreto-overlay{z-index:100;}
+  .field label[for]{display:block;}
+  .field select{width:100%; padding:12px; border-radius:11px; border:1px solid var(--line); background:var(--card); font-size:15px; color:var(--ink);}
+
+  .error-overlay{position:fixed; inset:0; background:transparent; display:flex; align-items:center; justify-content:center; opacity:0; visibility:hidden; pointer-events:none; transition:opacity .18s ease, background-color .18s ease, visibility 0s linear .18s; z-index:70; padding:20px;}
+  .error-overlay.show{background:rgba(21,34,56,.5); opacity:1; visibility:visible; pointer-events:auto; transition:opacity .18s ease, background-color .18s ease;}
+  .error-card{background:var(--card); border-radius:16px; padding:20px; max-width:400px; width:100%; max-height:80vh; overflow-y:auto;}
+  .error-card .etitle{display:flex; align-items:center; gap:8px; font-size:15px; font-weight:700; color:var(--down); margin-bottom:10px;}
+  .error-card .efriendly{font-size:13.5px; line-height:1.5; color:var(--ink); margin-bottom:14px;}
+  .error-card .etech-label{font-size:10.5px; font-weight:700; text-transform:uppercase; letter-spacing:.05em; color:var(--ink-soft); margin-bottom:5px;}
+  .error-card .etech{font-family:ui-monospace,monospace; font-size:11.5px; background:var(--paper); border:1px solid var(--line); border-radius:8px; padding:9px 10px; color:var(--ink-soft); word-break:break-word; margin-bottom:14px; max-height:110px; overflow-y:auto;}
+  .error-card .eactions{display:flex; gap:8px;}
+
+  .auto-item{background:var(--card); border:1px solid var(--line); border-radius:11px; padding:10px 11px; display:flex; align-items:center; gap:10px; margin-bottom:8px;}
+  .auto-mid{flex:1; min-width:0;}
+  .auto-title{font-size:12.5px; font-weight:700;}
+  .auto-meta{font-size:11px; color:var(--ink-soft); margin-top:1px;}
+  .auto-del{width:26px; height:26px; border-radius:8px; border:none; background:var(--down-soft); color:var(--down); font-size:13px; cursor:pointer; flex-shrink:0;}
+  .add-auto-btn{width:100%; padding:11px; border-radius:11px; border:1px dashed var(--mint-deep); background:var(--mint-soft); color:var(--mint-deep); font-size:13px; font-weight:700; cursor:pointer; margin-bottom:4px;}
+
+  .guide-link{display:block; width:100%; text-align:left; padding:12px 13px; border-radius:11px; border:1px solid var(--line); background:var(--card); font-size:13.5px; font-weight:600; color:var(--ink); cursor:pointer; margin-bottom:8px; display:flex; align-items:center; justify-content:space-between;}
+  .guide-step{display:flex; gap:11px; margin-bottom:16px;}
+  .guide-num{width:26px; height:26px; border-radius:50%; background:var(--ink); color:#fff; font-size:12px; font-weight:700; display:flex; align-items:center; justify-content:center; flex-shrink:0;}
+  .guide-step-title{font-size:13.5px; font-weight:700; margin-bottom:3px;}
+  .guide-step-desc{font-size:12.5px; color:var(--ink-soft); line-height:1.5;}
+  .guide-step-desc code{background:var(--paper); padding:1px 5px; border-radius:5px; font-family:ui-monospace,monospace; font-size:11px; word-break:break-all;}
+
+  .atajo-link{align-items:center;}
+  .atajo-link small{display:block; font-size:11px; font-weight:500; color:var(--ink-soft); margin-top:2px;}
+  .atajo-progreso{font-size:12.5px; font-weight:600; color:var(--mint-deep); margin-top:8px; min-height:16px;}
+  .atajo-ayuda{margin-top:10px; padding:10px 12px; border-radius:11px; background:var(--down-soft); color:#8a2f29; font-size:12.5px; line-height:1.5;}
+  .atajo-ayuda .atajo-btns .btn{background:#fff;}
+  .atajo-requisitos{margin-top:10px; font-size:11.5px;}
+  .atajo-manual{margin-top:12px; border-top:1px dashed var(--line); padding-top:10px;}
+  .atajo-manual summary{font-size:12.5px; font-weight:700; color:var(--ink-soft); cursor:pointer;}
+  /* Pantalla de botones rápidos: pasos con número que se vuelve ✓ al completarse. */
+  .paso{background:var(--card); border:1px solid var(--line); border-radius:16px; padding:14px; margin-bottom:12px;}
+  .paso-cab{display:flex; gap:11px; align-items:flex-start; margin-bottom:12px;}
+  .paso-num{width:28px; height:28px; border-radius:50%; background:var(--ink); color:#fff; font-size:13px; font-weight:800; display:flex; align-items:center; justify-content:center; flex-shrink:0;}
+  .paso-num.hecho{background:var(--mint-deep);}
+  .paso-titulo{font-size:15px; font-weight:800; color:var(--ink);}
+  .paso-sub{font-size:12.5px; color:var(--ink-soft); margin-top:2px; line-height:1.4;}
+  .btn-ancho{width:100%; display:flex; justify-content:center; align-items:center;}
+  .mini-pasos{font-size:13px; color:var(--ink-soft); line-height:1.55; padding-left:20px; margin:10px 0 6px;}
+  .mini-pasos li{margin-bottom:7px; padding-left:2px;}
+  .mini-pasos.grandes li{margin-bottom:10px;}
+  .mini-pasos b{color:var(--ink);}
+  .paso.compacto details, .paso.compacto .paso-sub{display:none;}
+  .paso.compacto .paso-cab{margin-bottom:8px; align-items:center;}
+  .ios-pasos{list-style:none; counter-reset:ip; padding:0; margin:14px 0 8px;}
+  .ios-pasos > li{counter-increment:ip; position:relative; padding:0 0 12px 34px; margin:0;}
+  .ios-pasos > li::before{content:counter(ip); position:absolute; left:0; top:0; width:24px; height:24px; border-radius:50%; background:var(--mint-soft); color:var(--mint-deep); font-size:12px; font-weight:800; display:flex; align-items:center; justify-content:center;}
+  .ios-pasos > li:not(:last-child)::after{content:""; position:absolute; left:11.5px; top:28px; bottom:4px; width:1px; background:var(--line);}
+  .ios-txt{font-size:13px; color:var(--ink-soft); line-height:1.5;}
+  .ios-txt b{color:var(--ink);}
+  .ios-accion{display:flex; align-items:center; gap:8px; margin-top:7px; background:#f2f2f7; border-radius:12px; padding:9px 11px; font-size:13px; font-weight:600; color:#1c1c1e; overflow:hidden;}
+  .ios-ico{width:24px; height:24px; border-radius:6px; display:flex; align-items:center; justify-content:center; font-size:13px; flex-shrink:0;}
+  .ios-ico.azul{background:#dbe9ff;}
+  .ios-val{color:#0a84ff; font-weight:500; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; min-width:0;}
+  .atajo-mas{margin-top:10px; border-top:1px dashed var(--line); padding-top:9px;}
+  .atajo-mas summary{font-size:12.5px; font-weight:700; color:var(--ink-soft); cursor:pointer;}
+  .lugar{border-top:1px solid var(--line); padding:10px 2px 2px; font-size:13px;}
+  .lugar:first-of-type{border-top:none; padding-top:0;}
+  .lugar b{color:var(--ink);}
+  .lugar > span{font-size:10.5px; font-weight:700; color:var(--mint-deep); background:var(--mint-soft); border-radius:999px; padding:2px 7px; margin-left:4px;}
+  .lugar p{margin:4px 0 0; color:var(--ink-soft); line-height:1.5; font-size:12.5px;}
+  .atajo-pill.nueva{background:var(--ink); color:#fff;}
+  .atajo-pill{font-size:11px; font-weight:700; padding:4px 9px; border-radius:999px; background:var(--mint-soft); color:var(--mint-deep); flex-shrink:0;}
+  .atajo-estado{font-size:12.5px; font-weight:600; padding:10px 12px; border-radius:11px; background:var(--card); border:1px solid var(--line); color:var(--ink-soft); margin-bottom:10px; line-height:1.45;}
+  .atajo-estado.on{background:var(--mint-soft); border-color:var(--mint-deep); color:#0d6650;}
+  .atajo-nota{font-size:12px; color:var(--ink-soft); line-height:1.5; margin-bottom:16px;}
+  .guide-body{flex:1; min-width:0;}
+  .atajo-btns{display:flex; gap:8px; margin-top:9px; flex-wrap:wrap;}
+  .atajo-btns .btn{flex:1 1 140px; padding:11px; font-size:13px;}
+  .atajo-lista{font-size:12.5px; color:var(--ink-soft); line-height:1.55; padding-left:18px; margin:12px 0 8px;}
+  .atajo-lista li{margin-bottom:8px;}
+  .atajo-lista ul{padding-left:16px; margin:6px 0 0;}
+  .atajo-lista code, .atajo-cuentas{background:var(--paper); padding:1px 5px; border-radius:5px; font-family:ui-monospace,monospace; font-size:11px; word-break:break-word;}
+  .atajo-cuentas{display:inline-block; margin-top:4px; color:var(--ink);}
+  .mini-copy{border:1px solid var(--mint-deep); background:var(--mint-soft); color:var(--mint-deep); font-size:11px; font-weight:700; border-radius:7px; padding:2px 7px; cursor:pointer; margin-left:2px;}
+  .requiere-bandeja{transition:opacity .2s;}
+  .plat-tabs{display:flex; gap:6px; background:var(--line); padding:4px; border-radius:12px; margin:6px 0 14px;}
+  .plat-tab{flex:1; border:none; background:transparent; padding:10px; border-radius:9px; font-size:13.5px; font-weight:700; color:var(--ink-soft); cursor:pointer;}
+  .plat-tab.active{background:var(--card); color:var(--ink); box-shadow:0 1px 3px rgba(21,34,56,.12);}
+  a.btn{text-decoration:none;}
+  .atajo-pill.pendiente{background:#fdecec; color:#b42318;}
+  .mudanza-txt{width:100%; box-sizing:border-box; border:1px solid var(--line); border-radius:12px; padding:10px; font:12px/1.4 ui-monospace,Menlo,Consolas,monospace; color:var(--ink); background:var(--paper); margin:0 0 10px; resize:vertical;}
+  .banner-mudanza{background:var(--mint-soft);}
+  .reporte-txt{font-size:13px; color:var(--ink-soft); line-height:1.45; margin:0 0 14px;}
+  .reporte-pendiente{border:1px solid #f5c2c0; background:#fff6f5; border-radius:12px; padding:12px; margin-bottom:10px; font-size:13px; color:var(--ink);}
+  .reporte-pendiente span{display:block; color:var(--ink-soft); font-size:12px; margin:2px 0 10px;}
+  .reporte-pendiente .btn{width:100%;}
+  .reporte-listo{text-align:center;}
+  .reporte-icono{width:56px; height:56px; margin:4px auto 10px; border-radius:16px; background:var(--mint-soft); display:flex; align-items:center; justify-content:center; font-size:28px;}
+  .reporte-periodo{font-size:15px; font-weight:700; color:var(--mint-deep); margin:-6px 0 8px;}
+  .and-widget{display:flex; justify-content:center; margin:4px 0 10px;}
+  .and-widget img{width:100%; max-width:320px; height:auto; filter:drop-shadow(0 4px 10px rgba(21,34,56,.10));}
+  .and-wg-lista{display:flex; flex-direction:column; gap:10px; margin:4px 0 6px;}
+  .and-wg{display:flex; flex-direction:column; gap:10px; padding:12px; border:1px solid var(--line); border-radius:16px; background:var(--card);}
+  .and-wg-img{width:100%; max-width:330px; height:auto; align-self:center; filter:drop-shadow(0 4px 10px rgba(21,34,56,.10));}
+  .and-wg-img.and-wg-cuadrado{max-width:150px;}
+  .and-wg-nombre{font-weight:700; color:var(--ink); font-size:15px;}
+  .and-wg-nombre span{font-weight:600; font-size:11px; color:var(--mint-deep); background:var(--mint-soft); border-radius:999px; padding:2px 8px; margin-left:6px; vertical-align:middle;}
+  .and-wg-desc{color:var(--ink-soft); font-size:13px; margin:2px 0 8px;}
+  .and-wg-btn{width:100%; justify-content:center; align-items:center;}
+  .and-botones{display:flex; justify-content:center; gap:22px; margin:10px 0 4px;}
+  .and-botones div{display:flex; flex-direction:column; align-items:center; gap:5px; font-size:11.5px; font-weight:700; color:var(--ink-soft);}
+  .and-botones img{width:48px; height:48px; border-radius:50%; box-shadow:0 3px 8px rgba(21,34,56,.18);}
+
+  .atajo-lugares{font-size:12.5px; color:var(--ink-soft); line-height:1.55; padding-left:16px; margin:8px 0 0;}
+  .atajo-lugares li{margin-bottom:8px;}
+  .android-link{display:flex; align-items:center; justify-content:center; text-decoration:none; margin-top:8px; padding:12px; border:1px solid var(--mint-deep); color:var(--mint-deep); font-weight:700;}
+
+  .page-indicator{display:flex; align-items:center; justify-content:center; gap:7px; margin-bottom:14px;}
+  .ind-dot{width:6px; height:6px; border-radius:50%; background:var(--line); transition:background .2s, width .2s;}
+  .ind-dot.active{background:var(--ink); width:16px; border-radius:4px;}
+  .ind-label{font-size:11.5px; font-weight:700; color:var(--ink-soft); margin-left:4px;}
+  .tc-activate-link{width:100%; margin-top:14px; padding:11px; border-radius:12px; border:1px dashed var(--line); background:transparent; color:var(--ink-soft); font-size:12px; font-weight:600; cursor:pointer;}
+  .tc-activate-link:active{background:var(--card);}
+  .pager-viewport{overflow-x:auto; scroll-snap-type:x mandatory; -webkit-overflow-scrolling:touch; scrollbar-width:none;}
+  .pager-viewport::-webkit-scrollbar{display:none;}
+  .pager-track{display:flex;}
+  .pager-page{flex:0 0 100%; min-width:100%; scroll-snap-align:start;}
+
+  .chart-card{background:var(--card); border:1px solid var(--line); border-radius:14px; padding:14px; margin-bottom:8px; box-shadow:0 1px 3px rgba(21,34,56,.05);}
+  .chart-canvas-wrap{position:relative; height:210px; margin-bottom:8px;}
+  .legend-row{display:flex; align-items:center; gap:8px; padding:7px 0; border-bottom:1px solid var(--line); font-size:12.5px;}
+  .legend-row:last-child{border-bottom:none;}
+  .legend-dot{width:10px; height:10px; border-radius:50%; flex-shrink:0;}
+  .legend-name{flex:1; font-weight:600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;}
+  .legend-val{color:var(--ink-soft); font-size:11.5px; flex-shrink:0;}
+  .range-tabs{display:flex; gap:6px; margin-bottom:12px;}
+  .range-tab, .range-tab-tc, .range-tab-cat, .range-tab-cattc{flex:1; padding:7px; border-radius:8px; border:1px solid var(--line); background:var(--card); font-size:11.5px; font-weight:700; color:var(--ink-soft); cursor:pointer; text-align:center;}
+  .range-tab.active, .range-tab-tc.active, .range-tab-cat.active, .range-tab-cattc.active{background:var(--ink); color:#fff; border-color:var(--ink);}
+</style>
+</head>
+<body>
+<div class="barra-estado" aria-hidden="true"></div>
+
+<div class="app" id="app">
+  <header class="top">
+    <div class="brand">
+      <div class="brand-badge">$</div>
+      <h1>Reckly</h1>
+    </div>
+    <div class="hdr-actions">
+      <button class="icon-btn" id="btnRefresh" title="Actualizar" aria-label="Actualizar">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11.5A8 8 0 0 0 5.6 6.8L4 8.5"/><path d="M4 3.8v4.7h4.7"/><path d="M4 12.5a8 8 0 0 0 14.4 4.7l1.6-1.7"/><path d="M20 20.2v-4.7h-4.7"/></svg>
+      </button>
+      <button class="icon-btn" id="btnTC" title="Tarjetas de crédito" aria-label="Tarjetas de crédito">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2.8" y="5.2" width="18.4" height="13.6" rx="2.8"/><path d="M2.8 10h18.4"/><path d="M6.8 14.8h3.6"/></svg>
+      </button>
+      <button class="icon-btn" id="btnSheetLink" title="Ver hoja de Google" aria-label="Ver hoja de Google" style="display:none;">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="3" width="16" height="18" rx="2.8"/><path d="M4 8.6h16"/><path d="M4 14.2h16"/><path d="M10 8.6V21"/></svg>
+      </button>
+      <button class="icon-btn" id="btnLockNow" title="Bloquear ahora" aria-label="Bloquear ahora" style="display:none;">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4.8" y="10.6" width="14.4" height="10.2" rx="2.6"/><path d="M8.2 10.6V7.6a3.8 3.8 0 0 1 7.6 0v3"/><path d="M12 14.6v2.2"/></svg>
+      </button>
+      <button class="icon-btn" id="btnSettings" title="Ajustes" aria-label="Ajustes">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10.3 3.4a1.8 1.8 0 0 1 3.4 0l.3.9a1.8 1.8 0 0 0 2.4 1l.9-.4a1.8 1.8 0 0 1 2.4 2.4l-.4.9a1.8 1.8 0 0 0 1 2.4l.9.3a1.8 1.8 0 0 1 0 3.4l-.9.3a1.8 1.8 0 0 0-1 2.4l.4.9a1.8 1.8 0 0 1-2.4 2.4l-.9-.4a1.8 1.8 0 0 0-2.4 1l-.3.9a1.8 1.8 0 0 1-3.4 0l-.3-.9a1.8 1.8 0 0 0-2.4-1l-.9.4a1.8 1.8 0 0 1-2.4-2.4l.4-.9a1.8 1.8 0 0 0-1-2.4l-.9-.3a1.8 1.8 0 0 1 0-3.4l.9-.3a1.8 1.8 0 0 0 1-2.4l-.4-.9a1.8 1.8 0 0 1 2.4-2.4l.9.4a1.8 1.8 0 0 0 2.4-1z"/><circle cx="12" cy="12" r="3.1"/></svg>
+      </button>
+    </div>
+  </header>
+
+  <div class="banner" id="banner" style="display:none;">
+    <span>☁️ Conecta Google Drive para respaldar tus movimientos en la nube</span>
+    <button id="btnConnect">Conectar</button>
+  </div>
+
+  <div class="banner banner-mudanza" id="bannerMudanza" style="display:none;">
+    <span>🚚 Reckly tiene un nuevo enlace. Lleva tus datos en un minuto.</span>
+    <button id="btnBannerMudanza">Mudarme</button>
+  </div>
+
+  <div class="status-line" id="statusLine" style="display:none;">
+    <span class="dot" id="statusDot"></span>
+    <span id="statusText"></span>
+  </div>
+
+  <div class="page-indicator" id="pageIndicator">
+    <span class="ind-dot" data-i="0"></span>
+    <span class="ind-dot" data-i="1"></span>
+    <span class="ind-dot" data-i="2"></span>
+    <span class="ind-dot" data-i="3"></span>
+    <span class="ind-label" id="pageLabel">Cuentas</span>
+  </div>
+
+  <div class="pager-viewport" id="pagerViewport">
+    <div class="pager-track" id="pagerTrack">
+
+      <div class="pager-page" id="pageGraficas">
+        <div class="section-title">Distribución de cuentas <button class="graf-eye" id="btnEyeGraf" aria-label="Ocultar saldos"></button></div>
+        <div class="chart-card">
+          <div class="chart-canvas-wrap"><canvas id="donutChart"></canvas></div>
+          <div class="empty" id="donutEmpty" style="display:none;">Activa al menos una cuenta en el total para ver esta gráfica.</div>
+          <div id="donutLegend"></div>
+        </div>
+
+        <div class="section-title">Evolución de saldos</div>
+        <div class="chart-card">
+          <div class="range-tabs">
+            <button class="range-tab" data-range="7">7D</button>
+            <button class="range-tab active" data-range="30">30D</button>
+            <button class="range-tab" data-range="365">1A</button>
+            <button class="range-tab" data-range="0">Todo</button>
+          </div>
+          <div class="chart-canvas-wrap"><canvas id="lineChart"></canvas></div>
+          <div class="empty" id="lineEmpty" style="display:none;">Todavía no tienes cuentas para graficar.</div>
+        </div>
+
+        <div class="section-title">Gastos por categoría</div>
+        <div class="chart-card">
+          <div class="range-tabs">
+            <button class="range-tab-cat" data-rangecat="mes">Este mes</button>
+            <button class="range-tab-cat active" data-rangecat="30">30D</button>
+            <button class="range-tab-cat" data-rangecat="365">1A</button>
+            <button class="range-tab-cat" data-rangecat="0">Todo</button>
+          </div>
+          <div class="chart-canvas-wrap"><canvas id="catChart"></canvas></div>
+          <div class="empty" id="catEmpty" style="display:none;">Sin gastos en este periodo.</div>
+          <div id="catLegend"></div>
+        </div>
+      </div>
+
+      <div class="pager-page" id="pageCuentas">
+        <div class="ticker">
+          <div class="ticker-row">
+            <div class="clickable" id="tickerInfo">
+              <div class="label">Saldo total disponible <span class="chev">▾</span></div>
+              <div class="total num" id="totalSaldo">$ 0</div>
+              <div class="sub" id="cuentasCount">Sin cuentas todavía</div>
+            </div>
+            <button class="eye-btn" id="btnEye" aria-label="Ocultar saldos"></button>
+          </div>
+        </div>
+
+        <div class="section-title">Cuentas</div>
+        <div class="cuentas" id="cuentasGrid"></div>
+
+        <div class="section-title">Movimientos recientes</div>
+        <div class="mov-list" id="movList"></div>
+
+        <button class="tc-activate-link" id="btnActivarTC" style="display:none;">💳 ¿Usas tarjetas de crédito? Actívalas aquí</button>
+      </div>
+
+      <div class="pager-page" id="pageTarjetas">
+        <div class="ticker">
+          <div class="ticker-row">
+            <div class="clickable" id="tickerInfoTC">
+              <div class="label">Cupo total disponible <span class="chev">▾</span></div>
+              <div class="total num" id="totalTC">$ 0</div>
+              <div class="sub" id="tarjetasCount">Sin tarjetas todavía</div>
+            </div>
+            <button class="eye-btn" id="btnEyeTC" aria-label="Ocultar saldos"></button>
+          </div>
+        </div>
+
+        <div class="section-title">Tarjetas de crédito</div>
+        <div class="cuentas" id="tarjetasGrid"></div>
+
+        <div class="section-title">Movimientos recientes</div>
+        <div class="mov-list" id="movListTC"></div>
+      </div>
+
+      <div class="pager-page" id="pageGraficasTC">
+        <div class="field" style="margin-bottom:14px;">
+          <label>Tarjeta a analizar</label>
+          <select id="graficaTCSelect"></select>
+        </div>
+
+        <div class="section-title">Uso actual del cupo <button class="graf-eye" id="btnEyeGrafTC" aria-label="Ocultar saldos"></button></div>
+        <div class="chart-card">
+          <div class="chart-canvas-wrap"><canvas id="donutChartTC"></canvas></div>
+          <div class="empty" id="donutTCEmpty" style="display:none;">Agrega una tarjeta para ver esta gráfica.</div>
+          <div id="donutTCLegend"></div>
+        </div>
+
+        <div class="section-title">Evolución del uso del cupo</div>
+        <div class="chart-card">
+          <div class="range-tabs">
+            <button class="range-tab-tc" data-rangetc="7">7D</button>
+            <button class="range-tab-tc active" data-rangetc="30">30D</button>
+            <button class="range-tab-tc" data-rangetc="365">1A</button>
+            <button class="range-tab-tc" data-rangetc="0">Todo</button>
+          </div>
+          <div class="chart-canvas-wrap"><canvas id="lineChartTC"></canvas></div>
+          <div class="empty" id="lineTCEmpty" style="display:none;">Agrega una tarjeta para ver esta gráfica.</div>
+        </div>
+
+        <div class="section-title">Compras por categoría</div>
+        <div class="chart-card">
+          <div class="range-tabs">
+            <button class="range-tab-cattc" data-rangecat="mes">Este mes</button>
+            <button class="range-tab-cattc active" data-rangecat="30">30D</button>
+            <button class="range-tab-cattc" data-rangecat="365">1A</button>
+            <button class="range-tab-cattc" data-rangecat="0">Todo</button>
+          </div>
+          <div class="chart-canvas-wrap"><canvas id="catChartTC"></canvas></div>
+          <div class="empty" id="catTCEmpty" style="display:none;">Sin compras en este periodo.</div>
+          <div id="catTCLegend"></div>
+        </div>
+      </div>
+
+    </div>
+  </div>
+
+  <button class="fab" id="btnAddMov">＋ Registrar movimiento</button>
+  <button class="fab" id="btnAddMovTC" style="display:none;">＋ Registrar movimiento</button>
+</div>
+
+<!-- Ajustes -->
+<div class="sheet-overlay" id="overlaySettings">
+  <div class="sheet">
+    <h2>Ajustes</h2>
+    <button class="guide-link atajo-link" id="openBloqueo">
+      <span>🔒 Bloqueo de la app<small>PIN y Face ID / Touch ID al abrir Reckly</small></span>
+      <span class="atajo-pill" id="bloqueoSettingsEstado">Desactivado</span>
+    </button>
+    <button class="guide-link atajo-link" id="openAtajo">
+      <span>⚡ Botones rápidos y widgets<small>Centro de Control, widgets y Ajustes rápidos · iPhone y Android</small></span>
+      <span class="atajo-pill" id="atajoSettingsEstado">Configurar</span>
+    </button>
+    <button class="guide-link atajo-link" id="openReporte">
+      <span>📊 Reporte mensual<small>PDF de una página con el resumen de tus cuentas, movimientos y categorías del mes</small></span>
+      <span class="atajo-pill" id="reporteSettingsEstado">Día 1</span>
+    </button>
+    <button class="guide-link atajo-link" id="btnActualizarApp">
+      <span>⬇️ Actualizar Reckly<small id="appBuildInfo">Busca la última versión y recarga · tus datos no se borran</small></span>
+      <span class="atajo-pill" id="actualizacionPill">Al día</span>
+    </button>
+    <button class="guide-link" id="btnExportBackup">💾 Descargar copia de seguridad <span>›</span></button>
+    <button class="guide-link" id="btnImportBackup">📥 Restaurar desde copia de seguridad <span>›</span></button>
+    <button class="guide-link atajo-link" id="openMudanza">
+      <span>🚚 Mudanza al nuevo enlace<small>Pasa tus datos entre el enlace anterior y el nuevo</small></span>
+      <span class="atajo-pill" id="mudanzaPill">recklyapp</span>
+    </button>
+    <input type="file" id="fileImportBackup" accept="application/json,.json" style="display:none;">
+    <button class="guide-link" id="btnDisconnectGoogle" style="color:var(--down);">🔌 Desconectar Google Drive <span>›</span></button>
+
+    <div id="appBuild" data-build="2026-12-11-43" style="font-size:11px; color:var(--ink-soft); margin:14px 0 10px;">Reckly · build 2026-12-11-43</div>
+    <div class="sheet-actions">
+      <button class="btn primary" id="cancelSettings">Cerrar</button>
+    </div>
+  </div>
+</div>
+
+<!-- Mudanza al nuevo enlace (recklyapp.github.io) -->
+<div class="sheet-overlay" id="overlayMudanza">
+  <div class="sheet">
+    <h2>🚚 Mudanza al nuevo enlace</h2>
+    <p class="reporte-txt">Reckly ahora vive en <b>recklyapp.github.io</b>. Cada enlace guarda sus datos aparte en el teléfono, así que hay que pasarlos una sola vez. Tu hoja de Google, tus botones rápidos y tus intereses de cada noche siguen siendo los mismos.</p>
+    <div id="mudanzaOrigen">
+      <section class="paso">
+        <div class="paso-cab"><span class="paso-num">1</span><div><div class="paso-titulo">Copia tus datos</div><div class="paso-sub">Cuentas, movimientos, tarjetas, programaciones y ajustes. No incluye tu PIN ni tu sesión de Google.</div></div></div>
+        <button class="btn primary btn-ancho" id="btnMudanzaCopiar">📋 Copiar mis datos</button>
+      </section>
+      <section class="paso">
+        <div class="paso-cab"><span class="paso-num">2</span><div><div class="paso-titulo">Abre el nuevo enlace</div><div class="paso-sub">En el iPhone, agrégalo a la pantalla de inicio (Compartir › Agregar a inicio) y ábrelo desde ese ícono nuevo.</div></div></div>
+        <a class="btn btn-ancho" id="lnkMudanzaNuevo" href="https://recklyapp.github.io/" target="_blank" rel="noopener">Abrir recklyapp.github.io ›</a>
+      </section>
+      <section class="paso">
+        <div class="paso-cab"><span class="paso-num">3</span><div><div class="paso-titulo">Pega tus datos allá</div><div class="paso-sub">En el nuevo enlace: Ajustes › 🚚 Mudanza › Pegar y traer mis datos. Después vuelve a conectar Google Drive con la misma cuenta.</div></div></div>
+      </section>
+    </div>
+    <div id="mudanzaDestino">
+      <section class="paso">
+        <div class="paso-cab"><span class="paso-num">⬇</span><div><div class="paso-titulo">Trae tus datos del enlace anterior</div><div class="paso-sub">Primero, en el enlace anterior: Ajustes › 🚚 Mudanza › Copiar mis datos. Luego pega aquí.</div></div></div>
+        <textarea id="txtMudanza" class="mudanza-txt" rows="3" placeholder="Pega aquí el código (empieza con RECKLY-MUDANZA)" autocomplete="off" autocapitalize="off" spellcheck="false"></textarea>
+        <button class="btn primary btn-ancho" id="btnMudanzaTraer">📥 Pegar y traer mis datos</button>
+      </section>
+    </div>
+    <div class="sheet-actions">
+      <button class="btn primary" id="cerrarMudanza">Cerrar</button>
+    </div>
+  </div>
+</div>
+
+<!-- Reporte mensual -->
+<div class="sheet-overlay" id="overlayReporte">
+  <div class="sheet">
+    <h2>📊 Reporte mensual</h2>
+    <p class="reporte-txt">El día que elijas, Reckly te avisa que tu reporte está listo: un PDF de una sola página, listo para imprimir o compartir, con tus saldos iniciales y finales, ingresos, egresos, gastos por categoría, la evolución del saldo y los movimientos del mes que terminó.</p>
+    <div class="field">
+      <label for="selReporteDia">Día del mes del reporte</label>
+      <select id="selReporteDia"></select>
+    </div>
+    <div class="atajo-estado" id="reporteEstado"></div>
+    <div class="reporte-pendiente" id="reportePendienteBox" style="display:none;">
+      <div><b>Tienes un reporte pendiente por descargar</b><span id="reportePendienteTxt"></span></div>
+      <button class="btn primary" id="btnReportePendiente">⬇️ Descargar reporte pendiente</button>
+    </div>
+    <button class="guide-link" id="btnReporteUltimo" style="display:none;">⬇️ Descargar de nuevo el último reporte <span>›</span></button>
+    <div class="sheet-actions">
+      <button class="btn primary" id="cerrarReporte">Cerrar</button>
+    </div>
+  </div>
+</div>
+
+<!-- Aviso: el reporte mensual está listo -->
+<div class="sheet-overlay" id="overlayReporteListo">
+  <div class="sheet reporte-listo">
+    <div class="reporte-icono">📊</div>
+    <h2>Tu reporte mensual está listo</h2>
+    <p class="reporte-periodo" id="reporteListoPeriodo"></p>
+    <p class="reporte-txt">Un PDF de una página con tus saldos iniciales y finales, ingresos, egresos, gráficos y movimientos del periodo.</p>
+    <div class="sheet-actions">
+      <button class="btn ghost" id="reporteLuego">Más tarde</button>
+      <button class="btn primary" id="reporteAhora">Descargar ahora</button>
+    </div>
+  </div>
+</div>
+
+<!-- Configuración inicial: bandeja de botones rápidos e intereses de cada noche -->
+<div class="sheet-overlay" id="overlayInicio">
+  <div class="sheet">
+    <h2>⚡ Último paso</h2>
+    <div class="atajo-nota">Reckly está dejando listos tus <b>botones rápidos</b> (registrar sin abrir la app) y los <b>intereses de cada noche</b> en tu hoja de Google.</div>
+    <div class="atajo-estado" id="inicioEstado"></div>
+    <button class="btn primary btn-ancho" id="btnInicioAccion" style="display:none;"></button>
+    <button class="btn ghost btn-ancho" id="btnInicioSecundario" style="display:none; margin-top:8px;"></button>
+    <div class="atajo-progreso" id="inicioProgreso" role="status"></div>
+    <span id="inicioPaso" hidden></span>
+    <div class="sheet-actions" style="margin-top:14px;">
+      <button class="btn ghost" id="closeInicio">Más tarde</button>
+    </div>
+  </div>
+</div>
+
+<!-- Activar/desactivar tarjetas de crédito -->
+<div class="sheet-overlay" id="overlayTC">
+  <div class="sheet">
+    <h2>💳 Tarjetas de crédito</h2>
+    <div class="swrow">
+      <span class="swlabel">Activar módulo de tarjetas</span>
+      <div class="swtoggle" id="swTcActivado"><div class="knob"></div></div>
+    </div>
+    <div style="font-size:11.5px; color:var(--ink-soft); margin-top:10px; line-height:1.5;">Si no usas tarjetas de crédito, puedes dejarlo apagado. Para desactivarlo después de usarlo, primero tienes que eliminar todas tus tarjetas creadas.</div>
+    <div class="sheet-actions" style="margin-top:16px;">
+      <button class="btn primary" id="closeOverlayTC">Listo</button>
+    </div>
+  </div>
+</div>
+
+<!-- Atajo del iPhone: registrar sin abrir la app -->
+<div class="sheet-overlay" id="overlayAtajo">
+  <div class="sheet">
+    <h2>⚡ Botones rápidos</h2>
+    <div class="atajo-nota" id="atajoIntro">Registra un gasto o un ingreso en segundos desde el Centro de Control, un widget o los Ajustes rápidos, sin abrir Reckly.</div>
+    <div class="plat-tabs" role="tablist">
+      <button class="plat-tab" data-plat="ios" role="tab">iPhone</button>
+      <button class="plat-tab" data-plat="android" role="tab">Android</button>
+    </div>
+    <div class="atajo-estado" id="atajoEstado"></div>
+
+    <!-- PASO 1: bandeja -->
+    <section class="paso" id="paso1">
+      <div class="paso-cab">
+        <span class="paso-num" id="paso1Num">1</span>
+        <div>
+          <div class="paso-titulo">Activa tu bandeja</div>
+          <div class="paso-sub">Es donde llegan los movimientos del botón. También suma cada medianoche los intereses de tus cuentas en tu hoja, aunque no abras Reckly.</div>
+        </div>
+      </div>
+      <button class="btn primary btn-ancho" id="btnAtajoAuto">⚡ Activar mi bandeja</button>
+      <div class="atajo-progreso" id="atajoAutoEstado" role="status"></div>
+      <div class="atajo-ayuda" id="atajoAutoAyuda" style="display:none;">
+        <div id="atajoAutoAyudaTexto"></div>
+        <div class="atajo-btns">
+          <button class="btn ghost" id="btnAbrirBandeja" style="display:none;">↗ Abrir mi bandeja</button>
+        </div>
+      </div>
+      <details class="atajo-mas" id="detallesApi">
+        <summary>¿Salió un aviso de "API no activada"?</summary>
+        <ol class="mini-pasos">
+          <li>Toca <b>Activar en mi cuenta</b> y enciende <b>"API de Google Apps Script"</b>.</li>
+          <li>Si el aviso sigue, toca <b>Activar en Google Cloud</b> › <b>Habilitar</b> (solo el dueño del proyecto, una vez).</li>
+          <li>Vuelve aquí y toca <b>Activar mi bandeja</b> otra vez.</li>
+        </ol>
+        <div class="atajo-btns">
+          <button class="btn ghost" id="btnActivarApiUsuario">Activar en mi cuenta</button>
+          <button class="btn ghost" id="btnActivarApiCloud">Activar en Google Cloud</button>
+        </div>
+      </details>
+      <details class="atajo-mas">
+        <summary>Prefiero hacerlo a mano</summary>
+        <ol class="mini-pasos">
+          <li>Toca <b>Copiar código</b> y <b>Abrir Apps Script</b> (en el iPhone usa Safari: <b>aA › Solicitar sitio de escritorio</b>). Borra lo que haya, pega y toca 💾.</li>
+          <li><b>Implementar › Nueva implementación</b> › ⚙️ <b>Aplicación web</b>. "Ejecutar como": <b>Yo</b>. "Quién tiene acceso": <b>Cualquier usuario</b>. Toca <b>Implementar</b> y copia la URL.</li>
+          <li>Pégala aquí y toca <b>Guardar y probar</b>.</li>
+        </ol>
+        <div class="atajo-btns">
+          <button class="btn ghost" id="btnAtajoCopiarCodigo">📋 Copiar código</button>
+          <button class="btn ghost" id="btnAtajoAbrirHoja">↗ Abrir Apps Script</button>
+        </div>
+        <div class="field" style="margin:8px 0;">
+          <input type="url" id="inAtajoUrl" placeholder="https://script.google.com/macros/s/…/exec" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="260">
+        </div>
+        <div class="atajo-btns">
+          <button class="btn ghost" id="btnAtajoGuardarUrl">Guardar y probar</button>
+        </div>
+      </details>
+    </section>
+
+    <!-- iPhone: pasos 2 y 3 -->
+    <div id="panelIos" class="requiere-bandeja">
+      <section class="paso">
+        <div class="paso-cab">
+          <span class="paso-num">2</span>
+          <div>
+            <div class="paso-titulo">Crea el botón</div>
+            <div class="paso-sub">Una sola vez, menos de un minuto. Apple no deja que una app lo cree sola, pero Reckly te deja casi todo listo.</div>
+          </div>
+        </div>
+        <button class="btn primary btn-ancho" id="btnCopiarEnlaceRapido">⚡ Crear mi botón en Atajos</button>
+        <div class="paso-sub" style="margin:6px 2px 0;">Copia tu enlace y abre la app Atajos con un atajo nuevo, todo de una vez.</div>
+        <ol class="ios-pasos">
+          <li>
+            <div class="ios-txt">Abajo toca <b>Buscar acciones</b>, escribe <b>URL</b> y toca la acción <b>URL</b>.</div>
+            <div class="ios-accion"><span class="ios-ico azul">🔗</span><span>URL</span><span class="ios-val">apple.com</span></div>
+          </li>
+          <li>
+            <div class="ios-txt">Toca <b>apple.com</b>, bórralo y <b>pega</b> (mantén presionado › Pegar). Tu enlace ya está copiado.</div>
+            <div class="ios-accion"><span class="ios-ico azul">🔗</span><span>URL</span><span class="ios-val">https://…/rapido.html#c=…</span></div>
+          </li>
+          <li>
+            <div class="ios-txt">Busca otra vez, escribe <b>Mostrar página web</b> y tócala. Queda así:</div>
+            <div class="ios-accion"><span class="ios-ico azul">🧭</span><span>Mostrar página web</span><span class="ios-val">URL</span></div>
+          </li>
+          <li>
+            <div class="ios-txt">Arriba toca <b>Nuevo atajo</b> › <b>Cambiar nombre</b> › escribe <b>Registrar movimiento</b> y toca <b>OK</b>. ¡Listo!</div>
+          </li>
+        </ol>
+        <div class="atajo-btns">
+          <button class="btn ghost" id="btnAtajoAbrirAtajos">📋 Copiar enlace otra vez</button>
+        </div>        <button class="btn ghost btn-ancho" id="btnProbarEnlaceRapido">👀 Ver cómo se verá</button>
+      </section>
+      <section class="paso">
+        <div class="paso-cab">
+          <span class="paso-num">3</span>
+          <div>
+            <div class="paso-titulo">Ponlo a la mano</div>
+            <div class="paso-sub">Elige uno o varios lugares.</div>
+          </div>
+        </div>
+        <div class="lugar"><b>Centro de Control</b> <span>iOS 18+</span><p>Abre el Centro de Control › <b>+</b> (arriba a la izquierda) › <b>Agregar un control</b> › busca <b>Atajo</b> › elige <b>Registrar movimiento</b>.</p></div>
+        <div class="lugar"><b>Widget en la pantalla de inicio</b><p>Mantén presionado un espacio vacío › <b>Editar › Agregar widget</b> › <b>Atajos</b> › agrégalo y elige <b>Registrar movimiento</b>.</p></div>
+        <div class="lugar"><b>Pantalla bloqueada</b> <span>iOS 18+</span><p>Mantén presionada la pantalla bloqueada › <b>Personalizar</b> › cambia la linterna o la cámara por <b>Atajo</b>.</p></div>
+        <div class="lugar"><b>Botón de Acción</b> <span>iPhone 15 Pro y posteriores</span><p>Ajustes › <b>Botón de Acción</b> › <b>Atajo</b>.</p></div>
+        <div class="lugar"><b>Tocar atrás</b><p>Ajustes › Accesibilidad › Tocar › <b>Tocar atrás</b> (doble toque en la parte trasera del iPhone).</p></div>
+      </section>
+    </div>
+
+    <!-- Android: la app de Reckly (com.reckly.app) trae un widget y un mosaico de Ajustes
+         rápidos propios. Los botones piden al sistema su ventana de "Agregar". -->
+    <div id="panelAndroid" style="display:none;">
+      <div id="andBandejaLugar" hidden></div>
+      <section class="paso" id="andPasoApp">
+        <div class="paso-cab">
+          <span class="paso-num" id="andNum1">A</span>
+          <div>
+            <div class="paso-titulo">Usa la app de Reckly para Android</div>
+            <div class="paso-sub" id="andAppTxt">El widget y el botón de Ajustes rápidos vienen dentro de la app. Tus datos y tu hoja siguen siendo los mismos.</div>
+          </div>
+        </div>
+        <a class="btn primary btn-ancho" id="lnkDescargarApk" href="reckly-android.apk" download>📲 Descargar la app (APK)</a>
+        <div class="paso-sub" id="andApkNota" style="margin:6px 2px 0;">Ábrela al terminar la descarga. Si Android lo pide, permite <b>instalar apps desconocidas</b> para tu navegador. Después abre Reckly desde su ícono nuevo y vuelve aquí.</div>
+      </section>
+      <section class="paso">
+        <div class="paso-cab">
+          <span class="paso-num">B</span>
+          <div>
+            <div class="paso-titulo">Widgets en tu pantalla de inicio</div>
+            <div class="paso-sub">Elige uno o varios. Cada uno abre el formulario rápido.</div>
+          </div>
+        </div>
+        <div class="and-wg-lista">
+          <div class="and-wg">
+            <img src="widget-registrar.png" alt="" class="and-wg-img and-wg-cuadrado">
+            <div class="and-wg-info">
+              <div class="and-wg-nombre">Registrar <span>pequeño</span></div>
+              <div class="and-wg-desc">Un botón que abre el formulario rápido.</div>
+              <a class="btn primary solo-app-android and-wg-btn" id="lnkWidgetRegistrar" href="#">➕ Agregar</a>
+            </div>
+          </div>
+          <div class="and-wg">
+            <img src="widget-rapido.png" alt="" class="and-wg-img">
+            <div class="and-wg-info">
+              <div class="and-wg-nombre">Egreso e ingreso <span>mediano</span></div>
+              <div class="and-wg-desc">Dos botones en una fila.</div>
+              <a class="btn primary solo-app-android and-wg-btn" id="lnkAgregarWidget" href="#">➕ Agregar</a>
+            </div>
+          </div>
+          <div class="and-wg">
+            <img src="widget-panel.png" alt="" class="and-wg-img">
+            <div class="and-wg-info">
+              <div class="and-wg-nombre">Panel <span>grande</span></div>
+              <div class="and-wg-desc">Egreso, ingreso, compra con tarjeta y acceso a Reckly.</div>
+              <a class="btn primary solo-app-android and-wg-btn" id="lnkWidgetPanel" href="#">➕ Agregar</a>
+            </div>
+          </div>
+        </div>
+        <div class="paso-sub" style="margin:6px 2px 0;">O a mano: mantén presionado un espacio libre de tu pantalla de inicio › <b>Widgets</b> › <b>Reckly</b>.</div>
+      </section>
+      <section class="paso">
+        <div class="paso-cab">
+          <span class="paso-num">C</span>
+          <div>
+            <div class="paso-titulo">Botón en Ajustes rápidos</div>
+            <div class="paso-sub">Baja la barra de notificaciones y toca <b>Reckly</b> para registrar un movimiento.</div>
+          </div>
+        </div>
+        <a class="btn primary btn-ancho solo-app-android" id="lnkAgregarMosaico" href="#">⚡ Agregar a Ajustes rápidos</a>
+        <div class="paso-sub" style="margin:6px 2px 0;">O a mano: baja la barra de notificaciones dos veces, toca el lápiz ✏️ y arrastra <b>Reckly</b> hacia arriba.</div>
+      </section>
+      <div class="paso-sub" style="margin:10px 4px 0;">El formulario rápido funciona sin internet: el movimiento se agrega a Reckly en cuanto la abras.</div>
+      <button class="btn ghost btn-ancho" id="btnProbarRapidoAndroid" style="margin-top:8px;">👀 Ver el formulario rápido</button>
+    </div>    <div class="sheet-actions">
+      <button class="btn primary" id="closeAtajo">Listo</button>
+    </div>
+    <div class="sheet-actions" style="margin-top:6px;">
+      <button class="btn danger" id="btnAtajoDesactivar" style="display:none;">Desactivar botones rápidos</button>
+    </div>
+  </div>
+</div>
+
+<!-- Qué cuentas suman al total -->
+<div class="sheet-overlay" id="overlayTotalConfig">
+  <div class="sheet">
+    <h2>¿Qué cuentas suman al total?</h2>
+    <div id="totalConfigList"></div>
+    <div class="sheet-actions">
+      <button class="btn primary" id="closeTotalConfig">Listo</button>
+    </div>
+  </div>
+</div>
+
+<!-- Agregar / editar cuenta -->
+<div class="sheet-overlay" id="overlayCuenta">
+  <div class="sheet">
+    <h2 id="cuentaTitulo">Agregar cuenta</h2>
+    <div class="field">
+      <label>Nombre de la cuenta</label>
+      <input type="text" id="inCuentaNombre" placeholder="" maxlength="60">
+    </div>
+    <div class="field" id="fieldSaldoInicial">
+      <label id="lblCuentaSaldo">Saldo inicial</label>
+      <input type="text" id="inCuentaSaldo" class="num-input" placeholder="0" inputmode="decimal" autocomplete="off">
+      <div id="notaSaldoInicial" style="display:none; font-size:11px; color:var(--ink-soft); margin-top:6px;">Escribe el saldo que tiene hoy la cuenta. Tus movimientos anteriores no cambian.</div>
+    </div>
+    <div class="field">
+      <label>Ícono y color (opcional)</label>
+      <button type="button" class="apariencia-btn" id="aparienciaBtn" aria-expanded="false" aria-controls="aparienciaPanel">
+        <span class="apariencia-prev vacia" id="aparienciaPrev"></span>
+        <span class="apariencia-txt" id="aparienciaTxt">Elegir ícono y color</span>
+        <svg class="apariencia-chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
+      </button>
+      <div class="apariencia-panel" id="aparienciaPanel" hidden>
+        <div class="apariencia-sub">Ícono</div>
+        <div class="emoji-tabs" id="emojiTabs"></div>
+        <div class="picker-row" id="emojiPicker"></div>
+        <div class="apariencia-sub">Color</div>
+        <div class="picker-row colores" id="colorPicker"></div>
+        <button type="button" class="apariencia-quitar" id="aparienciaQuitar">Quitar ícono y color</button>
+      </div>
+    </div>
+    <div class="swrow">
+      <span class="swlabel">Incluir en el total disponible</span>
+      <div class="swtoggle on" id="swIncluir"><div class="knob"></div></div>
+    </div>
+    <div class="swrow">
+      <span class="swlabel">Tiene rendimiento (interés)</span>
+      <div class="swtoggle" id="swRendimiento"><div class="knob"></div></div>
+    </div>
+    <div class="field" id="fieldEA" style="display:none;">
+      <label>Tasa efectiva anual (E.A. %)</label>
+      <input type="text" id="inEA" class="num-input" placeholder="Ej. 9,5" inputmode="decimal" autocomplete="off" maxlength="6">
+    </div>
+    <div class="swrow">
+      <span class="swlabel">Programar movimientos automáticos</span>
+      <div class="swtoggle" id="swProgramar"><div class="knob"></div></div>
+    </div>
+    <div id="automaticosSection" style="display:none; margin-top:8px;">
+      <div id="automaticosList"></div>
+      <button type="button" class="add-auto-btn" id="btnAddAutomatico">＋ Agregar programación</button>
+    </div>
+    <div class="sheet-actions">
+      <button class="btn ghost" id="cancelCuenta">Cancelar</button>
+      <button class="btn primary" id="saveCuenta">Guardar cuenta</button>
+    </div>
+    <div class="sheet-actions" id="deleteRow" style="display:none; margin-top:6px;">
+      <button class="btn danger" id="deleteCuenta">Eliminar esta cuenta</button>
+    </div>
+  </div>
+</div>
+
+<!-- Agregar programación automática -->
+<div class="sheet-overlay" id="overlayAutomatico">
+  <div class="sheet">
+    <h2>Programar movimiento automático</h2>
+    <div class="field">
+      <label>Tipo</label>
+      <div class="toggle2">
+        <button type="button" id="autoTipoIngreso" class="sel in">Ingreso</button>
+        <button type="button" id="autoTipoEgreso">Egreso</button>
+      </div>
+    </div>
+    <div class="field">
+      <label>Categoría (opcional)</label>
+      <select id="inAutoCategoria"></select>
+    </div>
+    <div class="field">
+      <label>Monto</label>
+      <input type="text" id="inAutoMonto" class="num-input" placeholder="0" inputmode="decimal" autocomplete="off">
+    </div>
+    <div class="field">
+      <label>Descripción (opcional)</label>
+      <input type="text" id="inAutoDesc" placeholder="Ej. Nómina, Arriendo..." maxlength="200">
+    </div>
+    <div class="field">
+      <label>Fecha y hora del primer movimiento</label>
+      <input type="datetime-local" id="inAutoFecha">
+    </div>
+    <div class="field">
+      <label>Frecuencia</label>
+      <select id="selAutoFrecuencia">
+        <option value="una_vez">Solo una vez</option>
+        <option value="diaria">Diaria</option>
+        <option value="semanal">Semanal</option>
+        <option value="quincenal">Cada 15 días</option>
+        <option value="mensual" selected>Mensual (mismo día cada mes)</option>
+        <option value="anual">Anual</option>
+      </select>
+    </div>
+    <div class="sheet-actions">
+      <button class="btn ghost" id="cancelAutomatico">Cancelar</button>
+      <button class="btn primary" id="saveAutomatico">Agregar</button>
+    </div>
+  </div>
+</div>
+
+<!-- Qué tarjetas suman al total -->
+<div class="sheet-overlay" id="overlayTotalTCConfig">
+  <div class="sheet">
+    <h2>¿Qué tarjetas suman al total?</h2>
+    <div id="totalTCConfigList"></div>
+    <div class="sheet-actions">
+      <button class="btn primary" id="closeTotalTCConfig">Listo</button>
+    </div>
+  </div>
+</div>
+
+<!-- Agregar / editar tarjeta de crédito -->
+<div class="sheet-overlay" id="overlayTarjeta">
+  <div class="sheet">
+    <h2 id="tarjetaTitulo">Agregar tarjeta</h2>
+    <div class="field">
+      <label>Nombre de la tarjeta</label>
+      <input type="text" id="inTarjetaNombre" placeholder="" maxlength="60">
+    </div>
+    <div class="field" id="fieldCupoInicial">
+      <label>Cupo disponible inicial</label>
+      <input type="text" id="inTarjetaCupo" class="num-input" placeholder="0" inputmode="decimal" autocomplete="off">
+      <div style="font-size:11px; color:var(--ink-soft); margin-top:6px;">Cuánto cupo tenías disponible al momento de agregar la tarjeta. Después se ajusta solo con tus compras y pagos.</div>
+    </div>
+    <div class="field">
+      <label>Ícono y color (opcional)</label>
+      <button type="button" class="apariencia-btn" id="aparienciaBtnTC" aria-expanded="false" aria-controls="aparienciaPanelTC">
+        <span class="apariencia-prev vacia" id="aparienciaPrevTC"></span>
+        <span class="apariencia-txt" id="aparienciaTxtTC">Elegir ícono y color</span>
+        <svg class="apariencia-chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
+      </button>
+      <div class="apariencia-panel" id="aparienciaPanelTC" hidden>
+        <div class="apariencia-sub">Ícono</div>
+        <div class="emoji-tabs" id="emojiTabsTC"></div>
+        <div class="picker-row" id="emojiPickerTC"></div>
+        <div class="apariencia-sub">Color</div>
+        <div class="picker-row colores" id="colorPickerTC"></div>
+        <button type="button" class="apariencia-quitar" id="aparienciaQuitarTC">Quitar ícono y color</button>
+      </div>
+    </div>
+    <div class="swrow">
+      <span class="swlabel">Incluir en el total de tarjetas</span>
+      <div class="swtoggle on" id="swIncluirTC"><div class="knob"></div></div>
+    </div>
+    <div class="sheet-actions">
+      <button class="btn ghost" id="cancelTarjeta">Cancelar</button>
+      <button class="btn primary" id="saveTarjeta">Guardar tarjeta</button>
+    </div>
+    <div class="sheet-actions" id="deleteRowTC" style="display:none; margin-top:6px;">
+      <button class="btn danger" id="deleteTarjeta">Eliminar esta tarjeta</button>
+    </div>
+  </div>
+</div>
+
+<!-- Registrar movimiento -->
+<div class="sheet-overlay" id="overlayMov">
+  <div class="sheet">
+    <h2>Registrar movimiento</h2>
+    <div class="field">
+      <label>Tipo</label>
+      <div class="toggle2">
+        <button type="button" id="tipoIngreso" class="sel in">Ingreso</button>
+        <button type="button" id="tipoEgreso">Egreso</button>
+      </div>
+    </div>
+    <div class="field">
+      <label>Cuenta</label>
+      <select id="inMovCuenta"></select>
+    </div>
+    <div class="field">
+      <label>Categoría (opcional)</label>
+      <select id="inMovCategoria"></select>
+    </div>
+    <div class="field">
+      <label>Monto</label>
+      <input type="text" id="inMovMonto" class="num-input" placeholder="0" inputmode="decimal" autocomplete="off">
+    </div>
+    <div class="field">
+      <label>Descripción (opcional)</label>
+      <input type="text" id="inMovDesc" placeholder="Ej. Mercado, pago cliente..." maxlength="200">
+    </div>
+    <div class="sheet-actions">
+      <button class="btn ghost" id="cancelMov">Cancelar</button>
+      <button class="btn primary" id="saveMov">Guardar</button>
+    </div>
+  </div>
+</div>
+
+<!-- Editar un movimiento (cuentas y tarjetas) -->
+<div class="sheet-overlay" id="overlayEditMov">
+  <div class="sheet">
+    <h2 id="edTitulo">Editar movimiento</h2>
+    <div class="field">
+      <label>Tipo</label>
+      <div class="toggle2">
+        <button type="button" id="edTipoA"></button>
+        <button type="button" id="edTipoB"></button>
+      </div>
+    </div>
+    <div class="field">
+      <label id="edDondeLbl">Cuenta</label>
+      <select id="edDonde"></select>
+    </div>
+    <div class="field" id="edCatField">
+      <label>Categoría (opcional)</label>
+      <select id="edCategoria"></select>
+    </div>
+    <div class="field">
+      <label>Monto</label>
+      <input type="text" id="edMonto" class="num-input" placeholder="0" inputmode="decimal" autocomplete="off">
+    </div>
+    <div class="field">
+      <label>Fecha y hora</label>
+      <input type="datetime-local" id="edFecha">
+    </div>
+    <div class="field">
+      <label>Descripción (opcional)</label>
+      <input type="text" id="edDesc" maxlength="200">
+    </div>
+    <div class="atajo-nota" id="edNota" style="margin-bottom:10px;"></div>
+    <div class="sheet-actions">
+      <button class="btn ghost" id="edCancelar">Cancelar</button>
+      <button class="btn primary" id="edGuardar">Guardar cambios</button>
+    </div>
+  </div>
+</div>
+
+<!-- Registrar movimiento de tarjeta -->
+<div class="sheet-overlay" id="overlayMovTC">
+  <div class="sheet">
+    <h2>Registrar movimiento de tarjeta</h2>
+    <div class="field">
+      <label>Tipo</label>
+      <div class="toggle2">
+        <button type="button" id="tcTipoCompra" class="sel out">Compra</button>
+        <button type="button" id="tcTipoPago">Pago</button>
+      </div>
+    </div>
+    <div class="field">
+      <label>Tarjeta</label>
+      <select id="inMovTCTarjeta"></select>
+    </div>
+    <div class="field">
+      <label>Monto</label>
+      <input type="text" id="inMovTCMonto" class="num-input" placeholder="0" inputmode="decimal" autocomplete="off">
+    </div>
+    <div class="field">
+      <label>Descripción (opcional)</label>
+      <input type="text" id="inMovTCDesc" placeholder="Ej. Mercado, tecnología..." maxlength="200">
+    </div>
+    <div class="field" id="fieldCategoriaTC">
+      <label>Categoría (opcional)</label>
+      <select id="inMovTCCategoria"></select>
+    </div>
+
+    <div class="field" id="fieldPagoCuenta" style="display:none;">
+      <label>¿Desde qué cuenta se paga?</label>
+      <select id="inMovTCCuentaPago"></select>
+    </div>
+
+    <div id="compraProgramarBlock">
+      <div class="swrow">
+        <span class="swlabel">Programar pago automático de compra</span>
+        <div class="swtoggle" id="swProgramarCompra"><div class="knob"></div></div>
+      </div>
+      <div id="programarCompraFields" style="display:none;">
+        <div class="field">
+          <label>¿A cuántas cuotas?</label>
+          <input type="number" id="inCompraCuotas" min="1" max="120" step="1" placeholder="Ej. 6" inputmode="numeric">
+        </div>
+        <div class="field">
+          <label>Fecha y hora del primer pago</label>
+          <input type="datetime-local" id="inCompraFecha">
+        </div>
+        <div class="swrow">
+          <span class="swlabel">¿Aplica interés?</span>
+          <div class="swtoggle" id="swCompraInteres"><div class="knob"></div></div>
+        </div>
+        <div class="field" id="fieldCompraEA" style="display:none;">
+          <label>Tasa efectiva anual (E.A. %)</label>
+          <input type="text" id="inCompraEA" placeholder="Ej. 24,5" inputmode="decimal" autocomplete="off" maxlength="6">
+        </div>
+        <div class="field">
+          <label>Cuenta que pagará las cuotas</label>
+          <select id="inCompraCuenta"></select>
+        </div>
+        <div style="font-size:11.5px; color:var(--ink-soft); margin:-4px 0 12px;" id="cuotaPreview"></div>
+      </div>
+    </div>
+
+    <div class="sheet-actions">
+      <button class="btn ghost" id="cancelMovTC">Cancelar</button>
+      <button class="btn primary" id="saveMovTC">Guardar</button>
+    </div>
+  </div>
+</div>
+
+<!-- Ajustes del bloqueo -->
+<div class="sheet-overlay" id="overlayBloqueo">
+  <div class="sheet">
+    <h2>🔒 Bloqueo de la app</h2>
+    <div class="atajo-estado" id="bloqueoEstado"></div>
+    <div class="atajo-nota">Protege tus finanzas si alguien tiene tu teléfono desbloqueado en la mano. Tu PIN nunca se guarda: solo una huella cifrada (PBKDF2). Si lo olvidas, tendrás que borrar los datos de este dispositivo y restaurar una copia de seguridad.</div>
+    <div class="atajo-btns" style="margin-bottom:12px;">
+      <button class="btn primary" id="btnBloqueoActivar">Activar bloqueo con PIN</button>
+    </div>
+    <div id="bloqueoOpciones" style="display:none;">
+      <div class="swrow" id="filaBiometria" style="display:none;">
+        <span class="swlabel">Face ID / Touch ID</span>
+        <div class="swtoggle" id="swBiometria"><div class="knob"></div></div>
+      </div>
+      <div class="field" style="margin-top:12px;">
+        <label for="selAutoBloqueo">Bloquear al salir de la app</label>
+        <select id="selAutoBloqueo">
+          <option value="0">De inmediato</option>
+          <option value="60000">Después de 1 minuto</option>
+          <option value="300000">Después de 5 minutos</option>
+        </select>
+      </div>
+      <div class="atajo-btns">
+        <button class="btn ghost" id="btnBloqueoAhora">Bloquear ahora</button>
+        <button class="btn danger" id="btnBloqueoDesactivar">Desactivar bloqueo</button>
+      </div>
+    </div>
+    <div class="sheet-actions" style="margin-top:14px;">
+      <button class="btn primary" id="closeBloqueo">Listo</button>
+    </div>
+  </div>
+</div>
+
+<!-- Ventana para contraseñas / PIN (campos ocultos tipo password) -->
+<div class="sheet-overlay secreto-overlay" id="overlaySecreto">
+  <div class="sheet">
+    <h2 id="secretoTitulo">Contraseña</h2>
+    <div class="atajo-nota" id="secretoTexto"></div>
+    <div class="field">
+      <input type="password" id="secreto1" autocomplete="current-password" autocapitalize="off" spellcheck="false" aria-label="Contraseña">
+    </div>
+    <div class="field" id="secreto2Campo">
+      <label for="secreto2">Repítela</label>
+      <input type="password" id="secreto2" autocomplete="new-password" autocapitalize="off" spellcheck="false">
+    </div>
+    <div class="lock-msg" id="secretoError" role="alert"></div>
+    <div class="sheet-actions">
+      <button class="btn ghost" id="secretoCancelar">Cancelar</button>
+      <button class="btn primary" id="secretoAceptar">Aceptar</button>
+    </div>
+  </div>
+</div>
+
+<!-- Pantalla de bloqueo -->
+<div class="privacy-cover" aria-hidden="true"><img src="icon-192.png" alt=""><span>Reckly</span></div>
+<div class="lock-screen" id="lockScreen" role="dialog" aria-modal="true" aria-labelledby="lockTitulo">
+  <div class="lock-box">
+    <div class="lock-logo">$</div>
+    <h2 id="lockTitulo">Reckly está bloqueada</h2>
+    <p>Escribe tu PIN para continuar</p>
+    <input type="password" id="lockPin" inputmode="numeric" autocomplete="off" maxlength="12" aria-label="PIN" placeholder="••••••">
+    <button class="btn primary" id="lockEntrar">Desbloquear</button>
+    <button class="btn ghost lock-bio" id="lockBio" style="display:none;">Usar Face ID / Touch ID</button>
+    <div class="lock-msg" id="lockMsg" role="alert"></div>
+    <button class="lock-olvide" id="lockOlvide">Olvidé mi PIN</button>
+  </div>
+</div>
+
+<!-- Detalle de un movimiento -->
+<div class="sheet-overlay" id="overlayMovDetalle">
+  <div class="sheet">
+    <h2 id="detTitulo">Movimiento</h2>
+    <div class="det-monto num" id="detMonto"></div>
+    <div class="det-filas" id="detFilas"></div>
+    <div class="atajo-nota" id="detNota" style="margin-top:12px;"></div>
+    <div class="sheet-actions">
+      <button class="btn ghost" id="detCerrar">Cerrar</button>
+      <button class="btn primary" id="detEditar">✏️ Editar</button>
+      <button class="btn danger" id="detEliminar">🗑 Eliminar</button>
+    </div>
+  </div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<div class="error-overlay" id="errorOverlay">
+  <div class="error-card">
+    <div class="etitle">⚠️ <span id="errorTitle">No se pudo conectar</span></div>
+    <div class="efriendly" id="errorFriendly"></div>
+    <div class="etech-label">Detalle técnico (para revisar conmigo si sigue fallando)</div>
+    <div class="etech" id="errorTech"></div>
+    <div class="eactions">
+      <button class="btn ghost" id="errorCopy">Copiar detalle</button>
+      <button class="btn primary" id="errorClose">Cerrar</button>
+    </div>
+  </div>
+</div>
+
+<!-- "?v=" con la versión: cuando hay una versión nueva, el navegador descarga el app.js nuevo
+     en lugar de usar el guardado en caché. Debe coincidir con data-build de #appBuild. -->
+<script src="reporte.js?v=2026-12-11-43"></script>
+<script src="app.js?v=2026-12-11-43"></script>
+</body>
+</html>
