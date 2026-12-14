@@ -1,0 +1,112 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Política de privacidad · Reckly</title>
+<meta name="description" content="Cómo Reckly trata tus datos: todo se guarda en tu teléfono y en tu propia cuenta de Google.">
+<link rel="icon" href="icon-192.png">
+<style>
+  :root{--ink:#152238; --ink-soft:#3c4a63; --paper:#f0f3f7; --card:#ffffff; --line:#e4e8f0; --mint:#2dd4a7; --mint-deep:#159a80; --mint-soft:#d9f5ec;}
+  *{box-sizing:border-box;}
+  body{margin:0; background:var(--paper); color:var(--ink); font:16px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;}
+  header{background:var(--ink); color:#fff; padding:28px 20px 24px;}
+  .wrap{max-width:760px; margin:0 auto;}
+  .marca{display:flex; align-items:center; gap:12px; text-decoration:none; color:#fff;}
+  .marca img{width:44px; height:44px; border-radius:12px;}
+  .marca b{font-size:22px;}
+  h1{font-size:28px; margin:18px 0 4px;}
+  .fecha{color:#b9c4d6; font-size:14px; margin:0;}
+  main{padding:20px;}
+  section{background:var(--card); border:1px solid var(--line); border-radius:16px; padding:18px 20px; margin:0 0 14px;}
+  h2{font-size:18px; margin:0 0 8px;}
+  p{margin:0 0 10px; color:var(--ink-soft);}
+  ul{margin:0 0 10px; padding-left:20px; color:var(--ink-soft);}
+  li{margin:4px 0;}
+  code{background:var(--paper); border:1px solid var(--line); border-radius:6px; padding:1px 6px; font-size:13px; color:var(--ink);}
+  .resumen{background:var(--mint-soft); border-color:#bfe9da;}
+  .resumen p, .resumen li{color:var(--ink);}
+  a{color:var(--mint-deep);}
+  footer{text-align:center; color:var(--ink-soft); font-size:14px; padding:6px 20px 32px;}
+</style>
+</head>
+<body>
+<header>
+  <div class="wrap">
+    <a class="marca" href="./"><img src="icon-192.png" alt=""><b>Reckly</b></a>
+    <h1>Política de privacidad</h1>
+    <p class="fecha">Última actualización: 13 de diciembre de 2026</p>
+  </div>
+</header>
+
+<main class="wrap">
+  <section class="resumen">
+    <h2>En resumen</h2>
+    <ul>
+      <li>Tus cuentas, movimientos y ajustes se guardan <b>solo en tu teléfono</b>.</li>
+      <li>Si conectas Google, Reckly guarda una copia en <b>una hoja de cálculo dentro de tu propia cuenta de Google</b>.</li>
+      <li>Reckly <b>no tiene servidores propios</b>, no vende ni comparte tus datos y no usa publicidad ni rastreadores.</li>
+    </ul>
+  </section>
+
+  <section>
+    <h2>1. Quiénes somos</h2>
+    <p>Reckly es una aplicación gratuita de finanzas personales que funciona en el navegador (<a href="./">recklyapp.github.io</a>) y como app de Android. Su código se publica en GitHub y la página se sirve desde GitHub Pages.</p>
+  </section>
+
+  <section>
+    <h2>2. Qué datos usa Reckly</h2>
+    <ul>
+      <li><b>Datos que tú escribes:</b> nombres y saldos de tus cuentas y tarjetas, movimientos (monto, fecha, categoría y descripción), programaciones y preferencias de la app.</li>
+      <li><b>Datos de tu cuenta de Google</b>, solo si decides conectarla: el permiso de acceso que Google entrega a la app. Reckly no lee tu correo, tus contactos ni tus otros archivos.</li>
+      <li><b>Seguridad de la app:</b> si activas el bloqueo, Reckly guarda una versión cifrada (hash) de tu PIN, o usa Face ID o la huella a través de tu teléfono. Reckly nunca recibe tu rostro ni tu huella.</li>
+    </ul>
+  </section>
+
+  <section>
+    <h2>3. Dónde se guardan</h2>
+    <ul>
+      <li><b>En tu teléfono</b>, en el almacenamiento local del navegador o de la app. No salen de ahí salvo por lo que se explica abajo.</li>
+      <li><b>En tu Google Drive</b>, si conectas Google: Reckly crea una hoja de cálculo llamada Reckly en tu cuenta y escribe ahí tus movimientos y saldos. Esa hoja es tuya; puedes verla, editarla o borrarla cuando quieras.</li>
+      <li><b>Copias de seguridad:</b> si descargas una copia, el archivo queda donde tú lo guardes. Puedes protegerla con contraseña (cifrado AES-256).</li>
+    </ul>
+  </section>
+
+  <section>
+    <h2>4. Permisos de Google y para qué se usan</h2>
+    <ul>
+      <li><code>drive.file</code>: crear y actualizar únicamente la hoja de Reckly. No da acceso a tus otros archivos de Drive.</li>
+      <li><code>script.projects</code> y <code>script.deployments</code>: crear en tu cuenta la pequeña «bandeja» de Google Apps Script que reciben los botones rápidos (widget, Centro de Control, Ajustes rápidos).</li>
+      <li>La bandeja pide en tu cuenta <code>spreadsheets.currentonly</code> (solo la hoja de Reckly) y <code>script.scriptapp</code> (ejecutarse una vez al día para sumar los intereses de tus cuentas con rendimiento).</li>
+    </ul>
+    <p>El uso y la transferencia de la información recibida de las API de Google se ajustan a la <a href="https://developers.google.com/terms/api-services-user-data-policy" target="_blank" rel="noopener">Política de datos de usuario de los servicios de API de Google</a>, incluidos los requisitos de uso limitado. Los datos de Google se usan solo para mostrar y respaldar tus finanzas dentro de Reckly; no se usan para publicidad, no se venden y no se usan para entrenar modelos de inteligencia artificial.</p>
+  </section>
+
+  <section>
+    <h2>5. Con quién se comparten</h2>
+    <p>Con nadie. Reckly no tiene servidores ni bases de datos propias, así que nunca recibe tus datos. La información solo viaja entre tu teléfono y tu propia cuenta de Google, de forma cifrada (HTTPS). Los servicios que hacen funcionar la app son GitHub Pages, que entrega la página, y Google, si decides conectar tu cuenta.</p>
+  </section>
+
+  <section>
+    <h2>6. Tus opciones</h2>
+    <ul>
+      <li><b>Desconectar Google:</b> Reckly › Ajustes › Desconectar Google Drive. También puedes quitar el acceso desde <a href="https://myaccount.google.com/permissions" target="_blank" rel="noopener">myaccount.google.com/permissions</a>.</li>
+      <li><b>Borrar tus datos:</b> borra los datos del sitio en tu navegador o desinstala la app, y borra la hoja de Reckly de tu Google Drive.</li>
+      <li><b>Llevarte tus datos:</b> descarga una copia de seguridad desde Ajustes, o usa la hoja de Google.</li>
+    </ul>
+  </section>
+
+  <section>
+    <h2>7. Menores de edad</h2>
+    <p>Reckly no está dirigida a menores de 13 años y no recopila datos de ellos a sabiendas.</p>
+  </section>
+
+  <section>
+    <h2>8. Cambios y contacto</h2>
+    <p>Si esta política cambia, la fecha de arriba se actualizará. Para preguntas o solicitudes sobre privacidad, escribe en <a href="https://github.com/recklyapp/recklyapp.github.io/issues" target="_blank" rel="noopener">github.com/recklyapp/recklyapp.github.io/issues</a>.</p>
+  </section>
+</main>
+
+<footer><a href="./">Volver a Reckly</a></footer>
+</body>
+</html>
