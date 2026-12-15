@@ -8,6 +8,11 @@
   var mq = window.matchMedia ? window.matchMedia('(prefers-color-scheme: dark)') : null;
 
   function preferencia(){
+    // Primero la clave propia del tema (la escribe Ajustes › Tema); luego los ajustes generales.
+    try {
+      var propio = localStorage.getItem('reckly-tema');
+      if (propio === 'claro' || propio === 'oscuro' || propio === 'sistema') return propio;
+    } catch (e) {}
     try {
       var s = JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}');
       return (s && (s.tema === 'claro' || s.tema === 'oscuro')) ? s.tema : 'sistema';
@@ -42,7 +47,7 @@
   window.addEventListener('focus', function(){ aplicar(); });
   window.addEventListener('pageshow', function(){ aplicar(); });
   // Si otra pestaña o el registro rápido cambian el tema, se aplica aquí también.
-  window.addEventListener('storage', function(e){ if (e.key === SETTINGS_KEY) aplicar(); });
+  window.addEventListener('storage', function(e){ if (e.key === SETTINGS_KEY || e.key === 'reckly-tema') aplicar(); });
 
   window.RecklyTema = { aplicar: aplicar, preferencia: preferencia, resolver: resolver };
 })();

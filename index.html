@@ -30,7 +30,7 @@
 <meta http-equiv="Permissions-Policy" content="camera=(), microphone=(), geolocation=(), payment=(), usb=()">
 
 <!-- Tema (claro / oscuro / automático): se aplica antes de pintar para que no haya parpadeo. -->
-<script src="tema.js?v=2026-12-11-53"></script>
+<script src="tema.js?v=2026-12-11-54"></script>
 <script src="https://accounts.google.com/gsi/client" async defer referrerpolicy="strict-origin-when-cross-origin"></script>
 <!-- Chart.js 4.5.1 servido desde este repositorio + Subresource Integrity (mismo hash publicado por cdnjs). -->
 <script src="vendor/chart.umd.min.js" integrity="sha512-WoViKhKD4qI2WruSZqv9+kvM4WfFhUMQCLN4QlDTt5aU56fLQy2gYoxWIqlEnXqJy/+Ac5q/hk1oWfqnMDhwMA=="></script>
@@ -425,6 +425,8 @@
   .range-tab, .range-tab-tc, .range-tab-cat, .range-tab-cattc{flex:1; padding:7px; border-radius:8px; border:1px solid var(--line); background:var(--card); font-size:11.5px; font-weight:700; color:var(--ink-soft); cursor:pointer; text-align:center;}
   .range-tab.active, .range-tab-tc.active, .range-tab-cat.active, .range-tab-cattc.active{background:var(--solid); color:#fff; border-color:var(--solid);}
 
+  .ret-row{margin-top:8px; border-top:1px solid var(--line); border-bottom:none;}
+  .ret-row .swlabel small{display:block; font-size:11px; font-weight:500; color:var(--ink-soft); margin-top:2px;}
   /* ===== Tema: claro, oscuro o automático (Ajustes › Tema). tema.js pone data-tema en <html>. ===== */
   html{color-scheme:light;}
   .tema-bloque{border:1px solid var(--line); background:var(--card); border-radius:11px; padding:12px 13px; margin-bottom:8px;}
@@ -668,7 +670,7 @@
     <a class="guide-link" href="privacidad.html" target="_blank" rel="noopener" style="text-decoration:none;">🔏 Política de privacidad <span>›</span></a>
     <button class="guide-link" id="btnDisconnectGoogle" style="color:var(--down);">🔌 Desconectar Google Drive <span>›</span></button>
 
-    <div id="appBuild" data-build="2026-12-11-53" style="font-size:11px; color:var(--ink-soft); margin:14px 0 10px;">Reckly · build 2026-12-11-53</div>
+    <div id="appBuild" data-build="2026-12-11-54" style="font-size:11px; color:var(--ink-soft); margin:14px 0 10px;">Reckly · build 2026-12-11-54</div>
     <div class="sheet-actions">
       <button class="btn primary" id="cancelSettings">Cerrar</button>
     </div>
@@ -998,6 +1000,14 @@
       <div id="rendDiaWrap" style="display:none;">
         <label for="inRendDia" id="lblRendDia" style="margin-top:12px;">Día del abono</label>
         <select id="inRendDia"></select>
+      </div>
+      <div class="swrow ret-row">
+        <span class="swlabel">Descontar retención en la fuente<small>El banco descuenta un % de cada abono de intereses</small></span>
+        <div class="swtoggle" id="swRetencion"><div class="knob"></div></div>
+      </div>
+      <div id="retWrap" style="display:none;">
+        <label for="inRet">Retención (%)</label>
+        <input type="text" id="inRet" class="num-input" placeholder="7" inputmode="decimal" autocomplete="off" maxlength="5" value="7">
       </div>
       <div class="rend-nota" id="rendNota"></div>
     </div>
@@ -1389,7 +1399,7 @@
 
 <!-- "?v=" con la versión: cuando hay una versión nueva, el navegador descarga el app.js nuevo
      en lugar de usar el guardado en caché. Debe coincidir con data-build de #appBuild. -->
-<script src="reporte.js?v=2026-12-11-53"></script>
-<script src="app.js?v=2026-12-11-53"></script>
+<script src="reporte.js?v=2026-12-11-54"></script>
+<script src="app.js?v=2026-12-11-54"></script>
 </body>
 </html>

@@ -637,7 +637,14 @@
     let dia = Math.round(Number(r.dia));
     if(frec === 'semanal') dia = dia >= 0 && dia <= 6 ? dia : 1;
     else dia = dia >= 1 && dia <= 31 ? dia : 1;
-    return { ea, frec, dia, ancla: DIA_RE.test(r.ancla || '') ? r.ancla : '' };
+    const ret = Number(r.ret);
+    return { ea, frec, dia, ancla: DIA_RE.test(r.ancla || '') ? r.ancla : '', ret: Number.isFinite(ret) && ret > 0 && ret <= 50 ? ret : 0 };
+  }
+  // Interés que llega a la cuenta: el bruto menos la retención en la fuente (si la cuenta la tiene).
+  function interesNeto(bruto, ret){
+    bruto = redondear2(bruto || 0);
+    const r = Number(ret) > 0 ? Number(ret) : 0;
+    return r ? redondear2(bruto - redondear2(bruto * r / 100)) : bruto;
   }
   // Primer día de abono DESPUÉS de "desde" (AAAA-MM-DD). Función autónoma (sin variables
   // de afuera): la bandeja usa exactamente este mismo código para los intereses de cada noche.
@@ -1363,7 +1370,7 @@
         (c.ajusteHist || []).forEach(([k, v])=>{ if(k > dia) saldo -= v; });
         if(saldo > 0) c.rendPend = (c.rendPend || 0) + saldo * tasaDia; // un saldo negativo no rinde
         if(siguiente >= c.rendProx){
-          const interes = redondear2(c.rendPend || 0);
+          const interes = interesNeto(c.rendPend, r.ret);
           if(interes > 0){
             c.saldoBase = redondear2(c.saldoBase + interes);
             c.rendHist.push([siguiente, interes]);
@@ -1905,6 +1912,7 @@
       : (bandejaVersionVista && bandejaVersionVista < BANDEJA_VERSION ? 'Actualizar' : 'Activo');
     document.getElementById('bloqueoSettingsEstado').textContent = leerLock() ? 'Activo' : 'Desactivado';
     renderReporteAjustes();
+    renderTemaAjustes();
     toggleOverlay('overlaySettings', true);
   };
   document.getElementById('cancelSettings').onclick = ()=>toggleOverlay('overlaySettings', false);
@@ -2114,6 +2122,7 @@
       const v = b.dataset.tema;
       settings.tema = (v === 'claro' || v === 'oscuro') ? v : 'sistema';
       saveSettingsLS();
+      try { localStorage.setItem('reckly-tema', settings.tema); } catch(e){}
       if(window.RecklyTema) window.RecklyTema.aplicar(settings.tema);
       renderTemaAjustes();
     };
@@ -2406,7 +2415,7 @@
   // Versión del código de la bandeja. Si la del usuario es más vieja, se le pide actualizarla.
   // v7: los intereses de cada noche van siempre incluidos (ya no es una opción aparte).
   // v8: respeta la frecuencia de abono de cada cuenta (diaria, semanal, mensual…).
-  const BANDEJA_VERSION = 8;
+  const BANDEJA_VERSION = 9;
   let avisoVersionBandeja = false;
   let avisoAutorizarBandeja = false;
 
@@ -2460,7 +2469,8 @@ function guardarRend_(p) {
       d: isFinite(d) && d >= 0 && d <= 31 ? d : 1,
       k: DIA_RE.test(String(c.k || '')) ? String(c.k) : '',
       p: isFinite(pe) && pe > 0 && pe < 1e12 ? pe : 0,
-      x: DIA_RE.test(String(c.x || '')) ? String(c.x) : '' });
+      x: DIA_RE.test(String(c.x || '')) ? String(c.x) : '',
+      r: isFinite(Number(c.r)) && Number(c.r) > 0 && Number(c.r) <= 50 ? Number(c.r) : 0 });
   }
   const previo = rend_();
   const r = { activo: true, sheetId: sheetId, tz: tz, dia: dia, cuentas: cuentas, ultimo: previo ? previo.ultimo || null : null };
@@ -2530,7 +2540,8 @@ function procesarRend_() {
       pend.forEach(function (m) { if (m.n === c.n && m.d <= dia) saldo += m.v; });
       if (saldo > 0) c.p = (c.p || 0) + saldo * (Math.pow(1 + c.e / 100, 1 / 365) - 1);
       if (siguiente >= c.x) {                // hoy toca abonar lo ganado
-        const i = red_(c.p || 0);
+        const bruto = red_(c.p || 0);
+        const i = c.r > 0 ? red_(bruto - red_(bruto * c.r / 100)) : bruto;   // menos retención en la fuente
         if (i > 0) { c.s = red_(c.s + i); interes += i; }
         c.p = 0;
         c.x = proxAbonoReckly(siguiente, f, c.d, c.k);
@@ -3351,7 +3362,8 @@ function salida_(obj) {
         d: c.rendimiento ? c.rendimiento.dia : 1,
         k: c.rendimiento ? (c.rendimiento.ancla || '') : '',
         p: Math.round((c.rendPend || 0) * 1e6) / 1e6,
-        x: DIA_RE.test(c.rendProx || '') ? c.rendProx : ''
+        x: DIA_RE.test(c.rendProx || '') ? c.rendProx : '',
+        r: c.rendimiento ? Number(c.rendimiento.ret) || 0 : 0   // retención en la fuente (bandeja v9)
       }))
     };
   }
@@ -3766,6 +3778,7 @@ function salida_(obj) {
     setSwitch('swRendimiento', false);
     setSwitch('swProgramar', false);
     document.getElementById('fieldEA').style.display = 'none';
+    ponerRetencion(0);
     ponerFrecuenciaRend('diaria', 1);
     document.getElementById('rendNota').textContent = '';
     document.getElementById('automaticosSection').style.display = 'none';
@@ -3782,6 +3795,22 @@ function salida_(obj) {
     document.getElementById('fieldEA').style.display = on ? 'block' : 'none';
     actualizarNotaRend();
   };
+
+  // --- Retención en la fuente sobre los intereses (solo con rendimiento activo) ---
+  function ponerRetencion(ret){
+    const on = Number(ret) > 0;
+    setSwitch('swRetencion', on);
+    document.getElementById('retWrap').style.display = on ? 'block' : 'none';
+    document.getElementById('inRet').value = on ? mostrarTasa(ret) : '7';
+  }
+  document.getElementById('swRetencion').onclick = ()=>{
+    const on = !isOn('swRetencion');
+    setSwitch('swRetencion', on);
+    document.getElementById('retWrap').style.display = on ? 'block' : 'none';
+    if(on && !document.getElementById('inRet').value) document.getElementById('inRet').value = '7';
+    actualizarNotaRend();
+  };
+  document.getElementById('inRet').addEventListener('input', actualizarNotaRend);
 
   // --- Frecuencia de abono de intereses en el formulario de la cuenta ---
   document.getElementById('inRendFrec').innerHTML = REND_FRECUENCIAS.map(f=>`<option value="${f.v}">${f.t}</option>`).join('');
@@ -3834,7 +3863,11 @@ function salida_(obj) {
     let txt = frec === 'diaria'
       ? 'Los intereses se suman cada medianoche.'
       : 'Cada día ganas intereses sobre tu saldo y se suman juntos el día del abono. Próximo abono: ' + fechaLargaDia(prox) + '.';
-    const pend = c && r ? redondear2(c.rendPend || 0) : 0;
+    if(isOn('swRetencion')){
+      const ret = tasaValue(document.getElementById('inRet'));
+      if(isFinite(ret) && ret > 0 && ret <= 50) txt += ' A cada abono se le descuenta el ' + formatearTasa(String(redondear2(ret))) + '% de retención en la fuente.';
+    }
+    const pend = c && r ? interesNeto(c.rendPend, r.ret) : 0;
     if(pend > 0) txt += mismo
       ? ' Llevas ' + fmt(pend) + ' ganados que aún no se han sumado.'
       : ' Al guardar, los ' + fmt(pend) + ' que llevas ganados se suman hoy.';
@@ -3949,6 +3982,7 @@ function salida_(obj) {
     setSwitch('swRendimiento', !!c.rendimiento);
     document.getElementById('fieldEA').style.display = c.rendimiento ? 'block' : 'none';
     document.getElementById('inEA').value = c.rendimiento ? mostrarTasa(c.rendimiento.ea) : '';
+    ponerRetencion(c.rendimiento ? c.rendimiento.ret : 0);
     ponerFrecuenciaRend(c.rendimiento ? c.rendimiento.frec : 'diaria', c.rendimiento ? c.rendimiento.dia : 1);
     actualizarNotaRend();
     pendingAutomaticos = JSON.parse(JSON.stringify(c.automaticos || []));
@@ -3980,6 +4014,11 @@ function salida_(obj) {
     }
     const { frec: rendFrec, dia: rendDiaAbono } = leerFrecuenciaRend();
     const hoyRend = dayKey(new Date());
+    let retencion = 0;
+    if(tieneRend && isOn('swRetencion')){
+      retencion = tasaValue(document.getElementById('inRet'));
+      if(!isFinite(retencion) || retencion <= 0 || retencion > 50){ showToast('La retención debe estar entre 0,01% y 50%'); return; }
+    }
 
     // Si el interruptor de programación está apagado, no se guardan programaciones
     // (antes seguían ejecutándose aunque el usuario lo hubiera desactivado).
@@ -4008,12 +4047,12 @@ function salida_(obj) {
       const cambioFrec = !antes || antes.frec !== rendFrec || antes.dia !== rendDiaAbono;
       // Lo ganado y aún no abonado se suma hoy si se apaga el rendimiento o cambia la frecuencia.
       if((!tieneRend || cambioFrec) && redondear2(c.rendPend || 0) > 0){
-        const interes = redondear2(c.rendPend);
+        const interes = interesNeto(c.rendPend, antes && antes.ret);
         c.saldoBase = redondear2(c.saldoBase + interes);
         c.rendHist = (c.rendHist || []).concat([[hoyRend, interes]]).slice(-MAX_REND_HIST);
       }
       if(!tieneRend || cambioFrec){ c.rendPend = 0; c.rendProx = ''; }
-      c.rendimiento = tieneRend ? {ea: ea, frec: rendFrec, dia: rendDiaAbono, ancla: (!cambioFrec && antes && antes.ancla) || hoyRend} : null;
+      c.rendimiento = tieneRend ? {ea: ea, frec: rendFrec, dia: rendDiaAbono, ancla: (!cambioFrec && antes && antes.ancla) || hoyRend, ret: retencion} : null;
       // Al activar el rendimiento, empieza a contar desde hoy (no desde la creación de la cuenta).
       if(tieneRend && !teniaRend) c.rendDia = hoyRend;
       c.automaticos = automaticos;
@@ -4036,7 +4075,7 @@ function salida_(obj) {
       data.cuentas.push({
         id: uid(), nombre, saldoBase: saldo, incluirTotal,
         emoji: selectedEmoji, color: selectedColor, oculto: false,
-        rendimiento: tieneRend ? {ea: ea, frec: rendFrec, dia: rendDiaAbono, ancla: hoyRend} : null,
+        rendimiento: tieneRend ? {ea: ea, frec: rendFrec, dia: rendDiaAbono, ancla: hoyRend, ret: retencion} : null,
         automaticos,
         lastAccrual: new Date().toISOString(),
         rendDia: hoyRend, rendPend: 0, rendProx: '', rendHist: [], ajusteHist: []
@@ -6176,6 +6215,15 @@ function salida_(obj) {
 
   // ---------- Init ----------
   loadAll();
+  // El tema se guarda también en su propia clave: si una versión anterior de la app reescribió los
+  // ajustes sin él, se recupera de ahí. Luego se aplica y se marca el botón correcto.
+  (function(){
+    let propio = '';
+    try { propio = localStorage.getItem('reckly-tema') || ''; } catch(e){}
+    if((propio === 'claro' || propio === 'oscuro' || propio === 'sistema') && propio !== settings.tema){ settings.tema = propio; saveSettingsLS(); }
+    if(window.RecklyTema) window.RecklyTema.aplicar(settings.tema);
+    renderTemaAjustes();
+  })();
   accrueInterest();
   const huboAutomaticos = processAutomaticos();
   const huboCuotas = processPlanesCuotas();
