@@ -525,7 +525,7 @@ Revisión completa de la app web, la bandeja, el registro rápido, la app de And
 
 **Revisado sin hallazgos:** XSS almacenado (nombres, ids, colores y emojis maliciosos en datos y copias), prototype pollution, formato de URL de la bandeja, cifrado de copias, secretos en el historial de git, avisos conocidos de Chart.js 4.5.1 (OSV: ninguno).
 
-**Android, corregido en el código y pendiente del próximo APK (1.0.5):** `allowBackup="false"`, y la app solo abre direcciones `https://recklyapp.github.io` (otra app instalada podía pedirle abrir cualquier página). Riesgo bajo: el APK no guarda datos y las páginas ajenas se ven con su barra de dirección.
+**Android, APK 1.0.5:** `allowBackup="false"` (los datos de la app no entran en las copias del teléfono). Direcciones ajenas: `androidbrowserhelper` 2.8.0 ya las rechazaba en los APK anteriores; el 1.0.5 agrega su propia comprobación (`https` y host exacto). Probado en Android 14 con otro dominio, `http`, un dominio parecido, `usuario@` engañoso y `javascript:`: siempre abre el inicio de Reckly.
 
 **Riesgos aceptados:** los de la sección 0; el registro rápido no pide PIN (solo agrega movimientos y muestra nombres); los headers HTTP dependen del hosting (9.4).
 
