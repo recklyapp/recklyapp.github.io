@@ -1,18 +1,14 @@
 (function(){
-  // Protección anti-clickjacking en JS: como GitHub Pages no permite headers HTTP
-  // reales, ni X-Frame-Options ni el "frame-ancestors" de CSP-vía-meta funcionan
-  // (los navegadores los ignoran fuera de un header HTTP verdadero). Este es el
-  // único mecanismo de respaldo posible en un sitio 100% estático: si la página
-  // se detecta cargada dentro de un iframe ajeno, se saca de ahí a la fuerza.
-  try{
-    if(window.top !== window.self){
-      window.top.location = window.self.location;
-    }
-  }catch(e){
-    // Si un dominio distinto intenta enmarcarla, el navegador puede bloquear el
-    // acceso a window.top por política de mismo origen; en ese caso, al menos
-    // ocultamos el contenido para no dejarlo usable dentro del iframe ajeno.
+  // Protección anti-clickjacking en JS: GitHub Pages no permite headers HTTP, y ni
+  // X-Frame-Options ni "frame-ancestors" funcionan por <meta>. Si la página está dentro de
+  // un marco ajeno NO arranca: se oculta y se detiene aquí mismo. (Antes solo intentaba salir
+  // del marco; si el navegador lo impedía sin avisar, la app quedaba visible y usable dentro.)
+  let enmarcada = true;
+  try{ enmarcada = window.top !== window.self; }catch(e){}
+  if(enmarcada){
     document.documentElement.style.display = 'none';
+    try{ window.top.location.replace(window.self.location.href); }catch(e){}
+    return;
   }
 
   const STORE_KEY = 'finanzas-data';
@@ -119,7 +115,7 @@
   // ¿Alcanza el saldo para este monto? Se compara en centavos para evitar errores de redondeo.
   const alcanza = (saldo, monto) => Math.round(saldo * 100) >= Math.round(monto * 100);
   const todayLabel = () => new Date().toLocaleDateString('es-CO', {day:'2-digit', month:'short'});
-  const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2,7);
+  const uid = () => Date.now().toString(36) + Array.from(aleatorio(8), b => (b % 36).toString(36)).join('');
   const hasOwn = (obj, key) => Object.prototype.hasOwnProperty.call(obj, key);
   // Día calendario en hora LOCAL (AAAA-MM-DD). Usar toISOString() daría el día en UTC,
   // y en Colombia (UTC-5) un movimiento de las 8 p. m. aparecería al día siguiente.
@@ -141,8 +137,8 @@
   function sheetSafe(str){
     const s = (str===null || str===undefined) ? '' : String(str);
     // = + - @ inician fórmulas; tabulador y retorno de carro al inicio también se
-    // neutralizan (recomendación OWASP para inyección en hojas de cálculo).
-    return /^[=+\-@\t\r]/.test(s) ? ("'" + s) : s;
+    // neutralizan, igual que las versiones de ancho completo ＝＋－＠ (recomendación OWASP).
+    return /^[=+\-@\t\r\n＝＋－＠]/.test(s) ? ("'" + s) : s;
   }
   function cleanText(value, max=200){
     return typeof value === 'string' ? value.trim().slice(0,max) : '';
@@ -281,6 +277,9 @@
   let bloqueada = false;
   let ocultaDesde = 0;
   const trasDesbloqueo = new Map();
+  const ESPERA_MAX = 15 * 60000;
+  let pinEnCurso = false;        // un solo intento de PIN a la vez
+  let bioConfirmadoHasta = 0;    // el PIN se confirmó hace poco: se puede activar Face ID
 
   function leerLock(){
     const c = readJson(localStorage.getItem(LOCK_KEY));
@@ -294,7 +293,8 @@
       webauthnId: typeof c.webauthnId === 'string' && /^[A-Za-z0-9+/]{16,1400}={0,2}$/.test(c.webauthnId) ? c.webauthnId : null,
       autoMs: AUTO_LOCK_OPCIONES.includes(c.autoMs) ? c.autoMs : 60000,
       fallos: Number.isInteger(c.fallos) && c.fallos >= 0 ? Math.min(c.fallos, 1000) : 0,
-      esperaHasta: Number.isFinite(c.esperaHasta) ? c.esperaHasta : 0
+      // Nunca más de la espera máxima, aunque se cambie la hora del teléfono.
+      esperaHasta: Number.isFinite(c.esperaHasta) ? Math.min(c.esperaHasta, Date.now() + ESPERA_MAX) : 0
     };
   }
   function guardarLock(c){
@@ -310,6 +310,21 @@
     const bits = await derivarBits(pin, deB64(c.salt), c.iter);
     return igualesTiempoConstante(bits, deB64(c.hash));
   }
+  // El conteo de fallos y las esperas son los mismos en la pantalla de bloqueo y en Ajustes.
+  // Se vuelve a leer lo guardado para no perder fallos anotados mientras se verificaba.
+  function anotarFalloPin(){
+    const c = leerLock();
+    if(!c) return { fallos: 0, esperaHasta: 0 };
+    c.fallos += 1;
+    if(c.fallos >= 5) c.esperaHasta = Date.now() + Math.min(ESPERA_MAX, 30000 * Math.pow(2, c.fallos - 5));
+    guardarLock(c);
+    return c;
+  }
+  function olvidarFallosPin(){
+    const c = leerLock();
+    if(c && (c.fallos || c.esperaHasta)){ c.fallos = 0; c.esperaHasta = 0; guardarLock(c); }
+  }
+  const segundosEspera = c => Math.max(0, Math.ceil((c.esperaHasta - Date.now()) / 1000));
   async function crearLock(pin, anterior){
     const salt = aleatorio(16);
     const hash = await derivarBits(pin, salt, PBKDF2_ITER);
@@ -330,6 +345,10 @@
   function bloquear(){
     if(!leerLock()) return;
     bloqueada = true;
+    bioConfirmadoHasta = 0;
+    // Una ventana de contraseña o PIN que quedó abierta se cancela: si no, seguiría usable por
+    // encima del bloqueo (permitiría cambiar el PIN o descargar una copia sin desbloquear).
+    if(document.getElementById('overlaySecreto').classList.contains('show')) document.getElementById('secretoCancelar').click();
     document.documentElement.classList.add('bloqueada');
     const app = document.getElementById('app');
     if(app) app.inert = true;
@@ -343,8 +362,7 @@
     const app = document.getElementById('app');
     if(app) app.inert = false;
     document.getElementById('lockPin').value = '';
-    const c = leerLock();
-    if(c && (c.fallos || c.esperaHasta)){ c.fallos = 0; c.esperaHasta = 0; guardarLock(c); }
+    olvidarFallosPin();
     const tareas = Array.from(trasDesbloqueo.values());
     trasDesbloqueo.clear();
     tareas.forEach(fn=>{ try{ fn(); }catch(e){} });
@@ -355,19 +373,20 @@
   }
 
   async function intentarPin(){
+    if(pinEnCurso) return;
     const c = leerLock();
     if(!c){ desbloquear(); return; }
     const msg = document.getElementById('lockMsg');
     const pinEl = document.getElementById('lockPin');
-    const ahora = Date.now();
-    if(c.esperaHasta > ahora){
-      msg.textContent = 'Demasiados intentos. Espera ' + Math.ceil((c.esperaHasta - ahora)/1000) + ' s.';
+    if(segundosEspera(c)){
+      msg.textContent = 'Demasiados intentos. Espera ' + segundosEspera(c) + ' s.';
       return;
     }
     const pin = pinEl.value;
     if(!/^\d{6,12}$/.test(pin)){ msg.textContent = 'El PIN tiene entre 6 y 12 dígitos.'; return; }
     const btn = document.getElementById('lockEntrar');
     btn.disabled = true;
+    pinEnCurso = true;
     msg.textContent = 'Verificando…';
     try{
       if(await verificarPin(pin, c)){
@@ -376,18 +395,17 @@
         desbloquear();
         return;
       }
-      c.fallos += 1;
-      if(c.fallos >= 5) c.esperaHasta = Date.now() + Math.min(15*60000, 30000 * Math.pow(2, c.fallos - 5));
-      guardarLock(c);
-      logSecurityEvent('unlock_failure', 'PIN incorrecto (intento ' + c.fallos + ')');
+      const f = anotarFalloPin();
+      logSecurityEvent('unlock_failure', 'PIN incorrecto (intento ' + f.fallos + ')');
       pinEl.value = '';
-      msg.textContent = c.fallos >= 5
-        ? 'PIN incorrecto. Espera ' + Math.ceil((c.esperaHasta - Date.now())/1000) + ' s para intentar de nuevo.'
-        : 'PIN incorrecto. Te quedan ' + (5 - c.fallos) + ' intento(s) antes de tener que esperar.';
+      msg.textContent = f.fallos >= 5
+        ? 'PIN incorrecto. Espera ' + segundosEspera(f) + ' s para intentar de nuevo.'
+        : 'PIN incorrecto. Te quedan ' + (5 - f.fallos) + ' intento(s) antes de tener que esperar.';
     }catch(e){
       msg.textContent = 'No se pudo verificar el PIN en este navegador.';
     }finally{
       btn.disabled = false;
+      pinEnCurso = false;
     }
   }
 
@@ -472,7 +490,12 @@
     if(!confirm('Si olvidaste el PIN, la única salida es BORRAR todos los datos de Reckly en este dispositivo (cuentas, movimientos, tarjetas y ajustes).\n\nDespués podrás restaurar una copia de seguridad. Tu hoja de Google no se toca.\n\n¿Continuar?')) return;
     const t = prompt('Para confirmar, escribe BORRAR');
     if(t !== 'BORRAR'){ document.getElementById('lockMsg').textContent = 'No se borró nada.'; return; }
-    [STORE_KEY, SETTINGS_KEY, TOKEN_KEY, PENDING_KEY, LOCK_KEY].forEach(k=>{ try{ localStorage.removeItem(k); }catch(e){} });
+    // Todo lo de Reckly, también la cola del registro rápido (antes quedaba en el teléfono).
+    try{
+      Object.keys(localStorage).filter(k=>/^(finanzas-|reckly-)/.test(k) && k !== 'reckly-tema' && k !== 'reckly-app-android')
+        .forEach(k=>localStorage.removeItem(k));
+      sessionStorage.clear();
+    }catch(e){}
     logSecurityEvent('lock_reset', 'Datos locales borrados por PIN olvidado');
     location.reload();
   };
@@ -511,10 +534,12 @@
     document.getElementById('bloqueoSettingsEstado').textContent = c ? 'Activo' : 'Desactivado';
   }
   async function pedirPinActual(c){
+    if(segundosEspera(c)){ showToast('Demasiados intentos. Espera ' + segundosEspera(c) + ' s.'); return false; }
     const pin = await pedirSecreto({titulo:'PIN actual', texto:'Confirma tu PIN actual para continuar.', digitos:true, minimo:6, maximo:12});
     if(pin === null) return false;
-    if(await verificarPin(pin, c)) return true;
-    showToast('PIN incorrecto');
+    if(await verificarPin(pin, c)){ olvidarFallosPin(); return !bloqueada; }
+    const f = anotarFalloPin();
+    showToast(f.fallos >= 5 ? 'PIN incorrecto. Espera ' + segundosEspera(f) + ' s para intentar de nuevo.' : 'PIN incorrecto');
     logSecurityEvent('unlock_failure', 'PIN incorrecto en ajustes de bloqueo');
     return false;
   }
@@ -534,7 +559,8 @@
       validar: p=> pinDebil(p) ? 'Ese PIN es muy fácil de adivinar. Elige otro.' : ''
     });
     if(pin === null) return;
-    await crearLock(pin, actual);
+    await crearLock(pin, actual ? leerLock() : null);
+    bioConfirmadoHasta = Date.now() + 120000;
     logSecurityEvent(actual ? 'lock_pin_changed' : 'lock_enabled', 'Bloqueo con PIN');
     actualizarLockUI();
     renderBloqueoAjustes();
@@ -550,13 +576,23 @@
       renderBloqueoAjustes(); actualizarLockUI();
       return;
     }
+    // Abre Reckly igual que el PIN: para activarlo hay que saber el PIN (vale 2 minutos).
+    if(Date.now() > bioConfirmadoHasta){
+      if(!(await pedirPinActual(c))) return;
+      bioConfirmadoHasta = Date.now() + 120000;
+    }
     try{
-      c.webauthnId = await registrarBiometria();
-      guardarLock(c);
+      const id = await registrarBiometria();
+      const a = leerLock();
+      if(!a) return;
+      a.webauthnId = id;
+      guardarLock(a);
+      bioConfirmadoHasta = 0;
       logSecurityEvent('lock_bio_enabled', 'Face ID / Touch ID activado');
       showToast('Face ID / Touch ID activado');
     }catch(e){
-      showToast('No se pudo activar Face ID / Touch ID en este dispositivo');
+      // Algunos navegadores exigen un toque justo antes: el PIN ya quedó confirmado.
+      showToast(e && e.name === 'NotAllowedError' ? 'No se activó. Toca otra vez el interruptor para usar Face ID / Touch ID' : 'No se pudo activar Face ID / Touch ID en este dispositivo');
     }
     renderBloqueoAjustes(); actualizarLockUI();
   };
@@ -754,7 +790,7 @@
   // "__proto__"/"constructor"/"prototype" ni claves desconocidas — evita
   // contaminación del prototipo si algún día esta clave se escribe desde
   // fuera del propio código (defensa en profundidad).
-  const SETTINGS_ALLOWED_KEYS = ['tema','bandejaPorAutorizar','rendHash','clientId','sheetId','ocultar','ocultarTC','ocultarGraficas','ocultarGraficasTC','columnMap','tcActivado','gridMov','gridSaldos','estiloVersion','syncActivo','saldosHeaderDirty','atajoUrl','atajoClave','atajoCuentasHash','gridResumen','atajoScriptId','atajoDeploymentId','atajoLigada','reporteDia','reporteFrec','reporteVisto','reportePendiente','reporteUltimo'];
+  const SETTINGS_ALLOWED_KEYS = ['tema','bandejaPorAutorizar','rendHash','clientId','sheetId','ocultar','ocultarTC','ocultarGraficas','ocultarGraficasTC','columnMap','tcActivado','gridMov','gridSaldos','estiloVersion','syncActivo','saldosHeaderDirty','atajoUrl','atajoClave','atajoClaveApp','atajoCuentasHash','gridResumen','atajoScriptId','atajoDeploymentId','atajoLigada','reporteDia','reporteFrec','reporteVisto','reportePendiente','reporteUltimo'];
   const SHEET_ID_RE = /^[A-Za-z0-9_-]{20,100}$/;
   function safeMergeSettings(target, parsed){
     if(!parsed || typeof parsed !== 'object') return target;
@@ -783,6 +819,7 @@
     // true = la bandeja vive dentro de la hoja de Reckly (permiso solo sobre esa hoja).
     target.atajoLigada = !!target.atajoLigada && !!target.atajoScriptId;
     target.atajoClave = /^[a-f0-9]{48}$/.test(target.atajoClave || '') ? target.atajoClave : '';
+    target.atajoClaveApp = /^[a-f0-9]{48}$/.test(target.atajoClaveApp || '') ? target.atajoClaveApp : '';
     target.atajoCuentasHash = /^[a-z0-9]{1,16}$/.test(target.atajoCuentasHash || '') ? target.atajoCuentasHash : '';
     target.bandejaPorAutorizar = !!target.bandejaPorAutorizar;
     target.rendHash = /^[a-z0-9]{1,16}$/.test(target.rendHash || '') ? target.rendHash : '';
@@ -816,6 +853,7 @@
     }
     // (La migración de cupoActual -> cupoInicial ya la hace sanitizeData.)
     pendingRows = loadPendingRows();
+    readCachedToken(); // si el token guardado ya venció, lo borra
   }
   function save(){ localStorage.setItem(STORE_KEY, JSON.stringify(data)); }
   function saveSettingsLS(){ localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings)); }
@@ -1038,45 +1076,13 @@
     });
   }
 
-  // Chart.js se sirve desde vendor/chart.umd.min.js (con SRI). Si ese archivo no está
-  // publicado (por ejemplo, no se subió la carpeta vendor a GitHub), se carga la MISMA
-  // versión desde cdnjs con el MISMO hash de integridad: si el archivo del CDN no es
-  // idéntico byte a byte, el navegador se niega a ejecutarlo.
-  const CHART_CDN = 'https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.5.1/chart.umd.min.js';
-  const CHART_SRI = 'sha512-WoViKhKD4qI2WruSZqv9+kvM4WfFhUMQCLN4QlDTt5aU56fLQy2gYoxWIqlEnXqJy/+Ac5q/hk1oWfqnMDhwMA==';
-  let chartCargando = null;
-  function asegurarChart(){
-    if(typeof Chart !== 'undefined') return Promise.resolve(true);
-    if(chartCargando) return chartCargando;
-    chartCargando = new Promise(resolve=>{
-      const s = document.createElement('script');
-      s.src = CHART_CDN;
-      s.integrity = CHART_SRI;
-      s.crossOrigin = 'anonymous';
-      s.referrerPolicy = 'no-referrer';
-      s.onload = ()=>resolve(typeof Chart !== 'undefined');
-      s.onerror = ()=>resolve(false);
-      document.head.appendChild(s);
-    }).then(ok=>{
-      if(ok){
-        logSecurityEvent('chart_respaldo', 'Chart.js cargado desde cdnjs (vendor/ no disponible)');
-        renderGraficas();
-        if(settings.tcActivado) renderGraficasTC();
-      }else{
-        chartCargando = null; // se reintenta en el próximo dibujo
-      }
-      return ok;
-    });
-    return chartCargando;
-  }
+  // Chart.js se sirve SOLO desde vendor/chart.umd.min.js, con SRI. No hay copia de respaldo en
+  // ningún CDN: así la CSP no tiene que confiar en servidores de terceros.
   function sinMotorGraficas(canvasId, vacioId){
     document.getElementById(canvasId).style.display = 'none';
     const eb = document.getElementById(vacioId);
     eb.style.display = 'block';
-    eb.textContent = 'Cargando gráficas…';
-    asegurarChart().then(ok=>{
-      if(!ok) eb.textContent = 'No se pudieron cargar las gráficas. Revisa tu conexión y toca 🔄.';
-    });
+    eb.textContent = 'No se pudieron cargar las gráficas. Revisa tu conexión y toca Ajustes › Actualizar Reckly.';
   }
 
   // ---------- Gastos por categoría (cuentas y tarjetas) ----------
@@ -2354,7 +2360,7 @@
     }
     const cached = readCachedToken() || tokenMemoria;
     let hecho = false;
-    const finalizar = ()=>{
+    const finalizar = (r)=>{
       if(hecho) return;
       hecho = true;
       localStorage.removeItem(TOKEN_KEY);
@@ -2367,13 +2373,16 @@
       saveSettingsLS();
       render();
       toggleOverlay('overlaySettings', false);
-      logSecurityEvent('logout', 'Acceso a Google Drive revocado por el usuario');
-      showToast('Acceso revocado. Tu hoja de Sheets y tus datos locales siguen intactos.');
+      // Google solo confirma si la sesión seguía vigente (dura ~1 hora).
+      const revocado = !!(r && r.successful);
+      logSecurityEvent('logout', revocado ? 'Acceso a Google Drive revocado por el usuario' : 'Sesión borrada del teléfono; Google no confirmó la revocación');
+      if(revocado) showToast('Acceso revocado. Tu hoja de Sheets y tus datos locales siguen intactos.');
+      else showError('La sesión se borró de este teléfono, pero Google no confirmó que se quitara el permiso. Para quitarlo del todo entra a myaccount.google.com/permissions y elimina Reckly.', 'Sesión cerrada');
     };
     if(cached && cached.access_token && typeof google !== 'undefined' && google.accounts && google.accounts.oauth2){
       try{
         google.accounts.oauth2.revoke(cached.access_token, finalizar);
-        setTimeout(finalizar, 5000); // por si Google nunca llama de vuelta (sin red)
+        setTimeout(()=>finalizar(null), 5000); // por si Google nunca llama de vuelta (sin red)
       }
       catch(e){ finalizar(); }
     } else {
@@ -2452,22 +2461,24 @@
   // Versión del código de la bandeja. Si la del usuario es más vieja, se le pide actualizarla.
   // v7: los intereses de cada noche van siempre incluidos (ya no es una opción aparte).
   // v8: respeta la frecuencia de abono de cada cuenta (diaria, semanal, mensual…).
-  const BANDEJA_VERSION = 9;
+  // v10: dos claves. La del enlace del atajo solo registra y ve la lista de cuentas; leer,
+  // borrar y enviar saldos exige la clave de la app, que nunca sale de Reckly.
+  const BANDEJA_VERSION = 10;
   let avisoVersionBandeja = false;
   let avisoAutorizarBandeja = false;
 
   function atajoConfigurado(){
     return ATAJO_URL_RE.test(settings.atajoUrl || '') && ATAJO_CLAVE_RE.test(settings.atajoClave || '');
   }
-  function asegurarClaveAtajo(){
-    if(!ATAJO_CLAVE_RE.test(settings.atajoClave || '')){
-      const bytes = new Uint8Array(24);
-      crypto.getRandomValues(bytes);
-      settings.atajoClave = Array.from(bytes, b=>b.toString(16).padStart(2,'0')).join('');
+  function asegurarClave(cual){
+    if(!ATAJO_CLAVE_RE.test(settings[cual] || '')){
+      settings[cual] = Array.from(aleatorio(24), b=>b.toString(16).padStart(2,'0')).join('');
       saveSettingsLS();
     }
-    return settings.atajoClave;
+    return settings[cual];
   }
+  const asegurarClaveAtajo = ()=>asegurarClave('atajoClave');       // va en el enlace del atajo
+  const asegurarClaveApp = ()=>asegurarClave('atajoClaveApp');      // solo la usa Reckly
 
   // Parte nocturna de la bandeja (intereses de cada medianoche). Va siempre incluida.
   function codigoBandejaNocturno(){
@@ -2518,9 +2529,15 @@ function guardarRend_(p) {
   return salida_({ ok: true });
 }
 
-function apagarRend_() {
-  const r = rend_();
-  if (r) { r.activo = false; props_().setProperty('rend', JSON.stringify(r)); }
+// "Desactivar los botones rápidos" en Reckly: la bandeja deja de responder con estas claves y
+// borra lo que guardaba. Al volver a activarla, el código trae claves nuevas y funciona otra vez.
+function desactivar_(p) {
+  props_().setProperty('apagada', CLAVE_APP);
+  props_().deleteProperty('rend');
+  props_().deleteProperty('cuentas');
+  if (p.borrar === true) {
+    Object.keys(props_().getProperties()).forEach(function (k) { if (k.indexOf('mov_') === 0) props_().deleteProperty(k); });
+  }
   quitarActivadores_();
   return salida_({ ok: true });
 }
@@ -2628,39 +2645,28 @@ function escribirHoja_(r, pend) {
   }
 
   // Código de la bandeja que el usuario pega en Extensiones › Apps Script de su hoja.
-  function codigoBandeja(clave){
+  function codigoBandeja(clave, claveApp){
     return `// Reckly · Bandeja de los botones rápidos (iPhone y Android)
 // Reckly la instala sola. Si la instalas a mano: pega este código en un proyecto de
 // Apps Script y usa Implementar > Nueva implementación > Aplicación web
 //   Ejecutar como: Yo   ·   Quién tiene acceso: Cualquier usuario
 // También suma cada medianoche los intereses de tus cuentas con rendimiento en tu hoja
 // de Reckly: por eso usa permiso para editar esa hoja y para ejecutarse sola una vez al día.
-// La clave de abajo es secreta: no compartas este código ni la URL.
-const CLAVE = '${clave}';
+// Las claves de abajo son secretas: no compartas este código ni la URL.
+const CLAVE = '${clave}';          // la del atajo: solo registrar y ver la lista de cuentas
+const CLAVE_APP = '${claveApp}';   // la de Reckly: todo lo demás
 const VERSION = ${BANDEJA_VERSION};
 const NOCTURNO = true;
 const MAX_PENDIENTES = 500;
 const MAX_CUERPO = 65536;         // bytes máximos por petición
 const MAX_AGREGAR_MINUTO = 20;    // movimientos nuevos por minuto
 const MAX_CUENTAS = 200;
-const IMPORT_SEGUNDOS = 600;      // vigencia del enlace de instalación para Android
 // No hay bloqueo por intentos fallidos a propósito: la clave tiene 192 bits (adivinarla
 // es inviable) y un bloqueo global permitiría a cualquiera con la URL dejar sin servicio
 // al dueño enviando claves falsas.
 
-// GET: solo sirve para entregar, UNA vez, la configuración del botón de Android a la app
-// HTTP Shortcuts (enlace con un código aleatorio de un solo uso que caduca en 10 min).
-// Para cualquier otra cosa no revela nada.
-function doGet(e) {
-  const codigo = String((e && e.parameter && e.parameter.importar) || '');
-  if (/^[a-f0-9]{64}$/.test(codigo)) {
-    const cache = CacheService.getScriptCache();
-    const config = cache.get('imp_' + codigo);
-    if (config) {
-      cache.remove('imp_' + codigo);
-      return ContentService.createTextOutput(config).setMimeType(ContentService.MimeType.JSON);
-    }
-  }
+// GET: no entrega ningún dato. Abrir este enlace solo sirve para autorizar la bandeja.
+function doGet() {
   // Con los intereses de cada noche, abrir este enlace es el paso de "Autorizar":
   // Google pide el permiso y luego se asegura el activador de medianoche.
   if (NOCTURNO) {
@@ -2676,9 +2682,12 @@ function doPost(e) {
   let p;
   try { p = JSON.parse(cuerpo || '{}'); }
   catch (err) { return salida_({ ok: false, error: 'Datos inválidos' }); }
-  if (!p || typeof p !== 'object' || typeof p.clave !== 'string' || !igual_(p.clave, CLAVE)) {
-    return salida_({ ok: false, error: 'Clave incorrecta' });
-  }
+  const conClave = p && typeof p === 'object' && typeof p.clave === 'string';
+  const esApp = conClave && igual_(p.clave, CLAVE_APP);
+  if (!esApp && !(conClave && igual_(p.clave, CLAVE))) return salida_({ ok: false, error: 'Clave incorrecta' });
+  // Mínimo privilegio: con la clave del atajo solo se registra y se ve la lista de cuentas.
+  if (!esApp && p.accion !== 'agregar' && p.accion !== 'cuentas') return salida_({ ok: false, error: 'Clave incorrecta' });
+  if (props_().getProperty('apagada') === CLAVE_APP) return salida_({ ok: false, error: 'Los botones rápidos están desactivados en Reckly' });
   const cache = CacheService.getScriptCache();
   const minuto = Math.floor(Date.now() / 60000);
   const lock = LockService.getScriptLock();
@@ -2694,9 +2703,8 @@ function doPost(e) {
     if (p.accion === 'confirmar') return confirmar_(p);
     if (p.accion === 'cuentas') return salida_({ ok: true, cuentas: cuentas_() });
     if (p.accion === 'guardarCuentas') return guardarCuentas_(p);
-    if (p.accion === 'prepararImport') return prepararImport_(p);
     if (p.accion === 'guardarRend') return guardarRend_(p);
-    if (p.accion === 'apagarRend') return apagarRend_();
+    if (p.accion === 'desactivar') return desactivar_(p);
     return salida_({ ok: false, error: 'Acción desconocida' });
   } finally {
     lock.releaseLock();
@@ -2825,16 +2833,6 @@ function guardarCuentas_(p) {
   return salida_({ ok: true, cuentas: limpias.length });
 }
 
-// Guarda la configuración del botón de Android bajo un código aleatorio de un solo uso.
-function prepararImport_(p) {
-  const config = typeof p.config === 'string' ? p.config : '';
-  if (!config || config.length > 60000) return salida_({ ok: false, error: 'Configuración inválida' });
-  try { JSON.parse(config); } catch (err) { return salida_({ ok: false, error: 'Configuración inválida' }); }
-  const codigo = (Utilities.getUuid() + Utilities.getUuid()).replace(/-/g, '').toLowerCase();
-  CacheService.getScriptCache().put('imp_' + codigo, config, IMPORT_SEGUNDOS);
-  return salida_({ ok: true, codigo: codigo });
-}
-
 // ---------- Intereses de cada noche ----------
 // Reckly guarda aquí (Propiedades del script) el saldo de cada cuenta, su tasa E.A. y la
 // columna que ocupa en la pestaña Saldos. Cada medianoche se suma el interés del día
@@ -2861,12 +2859,23 @@ function salida_(obj) {
   async function llamarBandeja(cuerpo, url){
     const destino = url || settings.atajoUrl;
     if(!ATAJO_URL_RE.test(destino || '')) throw new Error('La URL de la bandeja no es válida');
+    // Primero la clave de la app. Si la bandeja publicada es anterior a la versión 10 (no la
+    // conoce), se usa la del atajo, que en esas versiones servía para todo.
+    const claves = [settings.atajoClaveApp, settings.atajoClave].filter(k=>ATAJO_CLAVE_RE.test(k || ''));
+    let error = new Error('Clave incorrecta');
+    for(const clave of claves){
+      try{ return await pedirABandeja(destino, clave, cuerpo); }
+      catch(e){ if(!e || e.message !== 'Clave incorrecta') throw e; error = e; }
+    }
+    throw error;
+  }
+  async function pedirABandeja(destino, clave, cuerpo){
     let res;
     try{
       res = await fetch(destino, {
         method:'POST', redirect:'follow', credentials:'omit',
         headers:{'Content-Type':'text/plain;charset=utf-8'},
-        body: JSON.stringify(Object.assign({clave: settings.atajoClave}, cuerpo))
+        body: JSON.stringify(Object.assign({clave}, cuerpo))
       });
     }catch(e){
       throw new Error('No se pudo contactar la bandeja. Revisa tu conexión y que la implementación sea "Aplicación web" con acceso "Cualquier usuario".');
@@ -2958,7 +2967,7 @@ function salida_(obj) {
   // Devuelve { url, autorizar }: autorizar = true si Google pide al usuario aprobar los
   // permisos de la bandeja (pasa la primera vez); hasta entonces la bandeja no responde.
   async function instalarBandeja(token, avance){
-    const clave = asegurarClaveAtajo();
+    const clave = asegurarClaveAtajo(), claveApp = asegurarClaveApp();
     // 1) Proyecto (se reutiliza si ya existe: así la URL no cambia al actualizar).
     let scriptId = settings.atajoScriptId;
     if(!scriptId){
@@ -2988,7 +2997,7 @@ function salida_(obj) {
     try{
       await apiScript(token, 'PUT', 'projects/' + scriptId + '/content', { files: [
         { name: 'appsscript', type: 'JSON', source: manifiestoBandeja(!!settings.atajoLigada) },
-        { name: 'Bandeja', type: 'SERVER_JS', source: codigoBandeja(clave) }
+        { name: 'Bandeja', type: 'SERVER_JS', source: codigoBandeja(clave, claveApp) }
       ] });
     }catch(e){
       if(e.status === 404){ settings.atajoScriptId = ''; settings.atajoDeploymentId = ''; settings.atajoLigada = false; saveSettingsLS(); }
@@ -3293,7 +3302,7 @@ function salida_(obj) {
       bandejaVersionVista = Number(j.version) || 1;
       if(bandejaVersionVista < BANDEJA_VERSION && !avisoVersionBandeja){
         avisoVersionBandeja = true;
-        setTimeout(()=>showToast('⚡ Actualiza tu bandeja para que los intereses se sumen solos según la frecuencia de cada cuenta: Ajustes › ⚡ Botones rápidos › "Actualizar mi bandeja"'), 2600);
+        setTimeout(()=>showToast('🔒 Tu bandeja tiene una mejora de seguridad: entra a Ajustes › ⚡ Botones rápidos y toca "Actualizar mi bandeja"'), 2600);
       }
       if(settings.bandejaPorAutorizar){ settings.bandejaPorAutorizar = false; saveSettingsLS(); }
       leerEstadoNocturno(j);
@@ -3665,7 +3674,7 @@ function salida_(obj) {
     const pendiente = !conectado || porAutorizar || desactualizada;
     if(desactualizada){
       titulo.textContent = 'Actualiza tu bandeja';
-      txt.textContent = 'Hay una versión nueva. Actualízala para que los intereses de tus cuentas se sumen solos según la frecuencia de cada una, aunque no abras Reckly.';
+      txt.textContent = 'Hay una versión nueva, más segura. Es un solo toque: no pierdes nada y tus botones siguen funcionando igual.';
       btn.textContent = '🔄 Actualizar mi bandeja';
     } else if(porAutorizar){
       titulo.textContent = 'Autoriza tu bandeja';
@@ -3700,7 +3709,7 @@ function salida_(obj) {
   document.getElementById('openAtajo').onclick = abrirAtajo;
   document.getElementById('closeAtajo').onclick = ()=>toggleOverlay('overlayAtajo', false);
   document.getElementById('btnAtajoCopiarCodigo').onclick = ()=>{
-    copiarTexto(codigoBandeja(asegurarClaveAtajo()), 'Código copiado. Pégalo en Apps Script');
+    copiarTexto(codigoBandeja(asegurarClaveAtajo(), asegurarClaveApp()), 'Código copiado. Pégalo en Apps Script');
   };
   // Abre un proyecto nuevo de Apps Script (instalación manual).
   document.getElementById('btnAtajoAbrirHoja').onclick = ()=>{ window.open('https://script.new', '_blank', 'noopener'); };
@@ -3760,11 +3769,18 @@ function salida_(obj) {
   };
   document.getElementById('btnAtajoDesactivar').onclick = async ()=>{
     if(!confirm('¿Desactivar los botones rápidos?\n\nReckly dejará de leer la bandeja, los intereses ya no se sumarán solos en tu hoja cada noche y se generará una clave nueva: tendrías que volver a activar la bandeja y volver a crear tus atajos (iPhone y Android).')) return;
-    // Se apaga el activador de medianoche (si la bandeja responde) antes de olvidar la clave.
-    try{ if(atajoConfigurado() && !settings.bandejaPorAutorizar) await llamarBandeja({accion:'apagarRend'}); }
-    catch(e){ logSecurityEvent('atajo_bandeja_error', 'apagarRend: ' + errorTexto(e)); }
+    // Primero se traen los movimientos pendientes; después la bandeja se apaga del todo (deja de
+    // aceptar las claves y borra lo que guardaba) y Reckly olvida las claves.
+    try{
+      if(atajoConfigurado() && !settings.bandejaPorAutorizar){
+        const r = await importarBandeja({forzar:true, silencioso:true});
+        await llamarBandeja(bandejaVersionVista >= 10 ? {accion:'desactivar', borrar: !!(r && !r.sinCuenta.length)} : {accion:'apagarRend'});
+      }
+    }
+    catch(e){ logSecurityEvent('atajo_bandeja_error', 'desactivar: ' + errorTexto(e)); }
     settings.atajoUrl = '';
     settings.atajoClave = '';
+    settings.atajoClaveApp = '';
     settings.atajoCuentasHash = '';
     settings.rendHash = '';
     settings.bandejaPorAutorizar = false;
@@ -5288,7 +5304,14 @@ function salida_(obj) {
 
   function readCachedToken(){
     const c = readJson(localStorage.getItem(TOKEN_KEY));
-    return (c && typeof c.access_token === 'string' && Number.isFinite(c.expires_at)) ? c : null;
+    if(!c || typeof c.access_token !== 'string' || !Number.isFinite(c.expires_at)) return null;
+    // Vencido: se borra el token y queda solo la marca de que ya hubo sesión (para renovar sin
+    // volver a elegir la cuenta).
+    if(c.access_token && c.expires_at <= Date.now()){
+      c.access_token = '';
+      try{ localStorage.setItem(TOKEN_KEY, JSON.stringify({access_token: '', expires_at: c.expires_at})); }catch(e){}
+    }
+    return c;
   }
 
   let onTokenResponse = null, onTokenError = null;

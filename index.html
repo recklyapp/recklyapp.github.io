@@ -25,12 +25,12 @@
     residual documentado en SECURITY.md (atributos style en el HTML).
   frame-ancestors no funciona en <meta>; está en _headers para cuando haya hosting con headers.
 -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' https://accounts.google.com/gsi/client https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.5.1/chart.umd.min.js; connect-src 'self' https://sheets.googleapis.com https://script.googleapis.com https://www.googleapis.com https://oauth2.googleapis.com https://accounts.google.com/gsi/ https://script.google.com https://script.googleusercontent.com; style-src 'self' 'unsafe-inline' https://accounts.google.com/gsi/style; img-src 'self'; font-src 'none'; frame-src https://accounts.google.com/gsi/; object-src 'none'; media-src 'none'; worker-src 'none'; manifest-src 'self'; base-uri 'none'; form-action 'none'; upgrade-insecure-requests">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' https://accounts.google.com/gsi/client; connect-src 'self' https://sheets.googleapis.com https://script.googleapis.com https://oauth2.googleapis.com https://accounts.google.com/gsi/ https://script.google.com https://script.googleusercontent.com; style-src 'self' 'unsafe-inline' https://accounts.google.com/gsi/style; img-src 'self'; font-src 'none'; frame-src https://accounts.google.com/gsi/; object-src 'none'; media-src 'none'; worker-src 'none'; manifest-src 'self'; base-uri 'none'; form-action 'none'; upgrade-insecure-requests">
 <meta name="referrer" content="strict-origin-when-cross-origin">
 <meta http-equiv="Permissions-Policy" content="camera=(), microphone=(), geolocation=(), payment=(), usb=()">
 
 <!-- Tema (claro / oscuro / automático): se aplica antes de pintar para que no haya parpadeo. -->
-<script src="tema.js?v=2026-12-23-55"></script>
+<script src="tema.js?v=2026-12-23-56"></script>
 <script src="https://accounts.google.com/gsi/client" async defer referrerpolicy="strict-origin-when-cross-origin"></script>
 <!-- Chart.js 4.5.1 servido desde este repositorio + Subresource Integrity (mismo hash publicado por cdnjs). -->
 <script src="vendor/chart.umd.min.js" integrity="sha512-WoViKhKD4qI2WruSZqv9+kvM4WfFhUMQCLN4QlDTt5aU56fLQy2gYoxWIqlEnXqJy/+Ac5q/hk1oWfqnMDhwMA=="></script>
@@ -262,7 +262,7 @@
   /* Bloqueo: mientras está bloqueada, nada de la app es visible ni interactivo. */
   .lock-screen{position:fixed; inset:0; z-index:95; display:none; align-items:center; justify-content:center; padding:24px; background:linear-gradient(160deg, var(--solid) 40%, #0f3d34);}
   html.bloqueada .lock-screen{display:flex;}
-  html.bloqueada #app, html.bloqueada .sheet-overlay:not(.secreto-overlay), html.bloqueada .error-overlay, html.bloqueada .toast{visibility:hidden !important;}
+  html.bloqueada #app, html.bloqueada .sheet-overlay, html.bloqueada .error-overlay, html.bloqueada .toast{visibility:hidden !important;}
   /* Privacidad al salir de la app (vista previa del selector de apps): en vez de difuminar
      el contenido (en Android el difuminado dejaba bordes blancos, como recortado), se muestra
      una pantalla limpia de marca que cubre todo. Sin fondo mientras está oculta: en iOS 26 un
@@ -680,7 +680,7 @@
     <a class="guide-link" href="privacidad.html" target="_blank" rel="noopener" style="text-decoration:none;">🔏 Política de privacidad <span>›</span></a>
     <button class="guide-link" id="btnDisconnectGoogle" style="color:var(--down);">🔌 Desconectar Google Drive <span>›</span></button>
 
-    <div id="appBuild" data-build="2026-12-23-55" style="font-size:11px; color:var(--ink-soft); margin:14px 0 10px;">Reckly · build 2026-12-23-55</div>
+    <div id="appBuild" data-build="2026-12-23-56" style="font-size:11px; color:var(--ink-soft); margin:14px 0 10px;">Reckly · build 2026-12-23-56</div>
     <div class="sheet-actions">
       <button class="btn primary" id="cancelSettings">Cerrar</button>
     </div>
@@ -1409,7 +1409,7 @@
 
 <!-- "?v=" con la versión: cuando hay una versión nueva, el navegador descarga el app.js nuevo
      en lugar de usar el guardado en caché. Debe coincidir con data-build de #appBuild. -->
-<script src="reporte.js?v=2026-12-23-55"></script>
-<script src="app.js?v=2026-12-23-55"></script>
+<script src="reporte.js?v=2026-12-23-56"></script>
+<script src="app.js?v=2026-12-23-56"></script>
 </body>
 </html>

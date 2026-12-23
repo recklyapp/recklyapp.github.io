@@ -1,12 +1,13 @@
 [
   {
-    "relation": ["delegate_permission/common.handle_all_urls"],
+    "relation": [
+      "delegate_permission/common.handle_all_urls"
+    ],
     "target": {
       "namespace": "android_app",
       "package_name": "com.reckly.app",
       "sha256_cert_fingerprints": [
-        "F6:FB:57:09:6D:03:27:F3:AA:F3:24:F9:FA:D2:AD:D6:EB:0D:AC:4C:4B:9C:6F:5B:E5:9B:7D:7F:4C:73:CC:96",
-        "9E:EA:E9:3F:28:91:00:94:89:2C:59:C8:3E:B1:4D:27:18:C5:91:E2:80:05:03:59:6D:29:8B:1C:62:E7:D4:09"
+        "F6:FB:57:09:6D:03:27:F3:AA:F3:24:F9:FA:D2:AD:D6:EB:0D:AC:4C:4B:9C:6F:5B:E5:9B:7D:7F:4C:73:CC:96"
       ]
     }
   }

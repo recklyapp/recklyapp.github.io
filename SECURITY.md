@@ -18,7 +18,7 @@ No contiene secretos, tokens, credenciales ni valores reales. Cualquier ejemplo 
 | Código servido por GitHub Pages | `index.html`, `app.js`, `vendor/chart.umd.min.js` (con SRI) | Alta: lo controla el repositorio |
 | Google Identity Services (`accounts.google.com/gsi/client`) | Inicio de sesión | Tercero de confianza, sin SRI posible |
 | Google Sheets API | Copia de movimientos y saldos | Protegida por OAuth + `drive.file` |
-| Bandeja del Atajo (Apps Script del usuario) | Movimientos aún no importados | Protegida por clave de 192 bits |
+| Bandeja del Atajo (Apps Script del usuario) | Movimientos aún no importados; nombres, saldos y tasas de las cuentas | Dos claves de 192 bits: la del atajo (solo registrar) y la de la app (sección 9.5) |
 | Archivos de copia de seguridad | Todo el detalle financiero | Cifrados con AES-256-GCM (opción por defecto) |
 
 **Atacantes considerados y control principal:**
@@ -28,9 +28,9 @@ No contiene secretos, tokens, credenciales ni valores reales. Cualquier ejemplo 
 | Persona con el teléfono desbloqueado | Familiar, robo en la calle con el teléfono abierto | Bloqueo con PIN / Face ID, difuminado al salir, auto-bloqueo (sección 3) |
 | Inyección de contenido (XSS) | Nombre de cuenta o copia manipulada con HTML/JS | Escape de todo dato, listas blancas, CSP sin `unsafe-inline` en scripts, `sanitizeData` en toda entrada |
 | Cadena de suministro | CDN comprometido | Chart.js servido desde el repo con SRI; cero CDNs; fuentes del sistema |
-| Página web maliciosa | Enlace `?quickadd=` o intento de enmarcar Reckly | Confirmación explícita, anti-clickjacking en JS, `frame-ancestors` listo en `_headers` |
+| Página web maliciosa | Enlace `?quickadd=`, enlace `rapido.html#c=` ajeno o intento de enmarcar Reckly | Confirmación explícita, aviso si la bandeja no es la de siempre, la app no arranca dentro de un marco, `frame-ancestors` listo en `_headers` |
 | Quien obtiene un archivo de copia | Copia subida a una nube compartida | Cifrado AES-256-GCM + PBKDF2 600.000 iteraciones |
-| Quien obtiene la URL de la bandeja | Captura de pantalla del atajo | Sin la clave no puede hacer nada; con la clave solo ve movimientos no importados |
+| Quien obtiene el enlace del atajo | Captura de pantalla o atajo compartido | Con la bandeja v10 solo puede registrar movimientos y ver los nombres de cuentas y tarjetas; no puede leer movimientos, borrar ni cambiar saldos |
 | Inyección de fórmulas en Sheets | Descripción `=IMPORTXML(...)` | Neutralización de `= + - @ \t \r` en app y bandeja |
 
 **Fuera de alcance (riesgo residual aceptado):** malware en el propio teléfono o jailbreak; una cuenta de Google comprometida (se mitiga con MFA, sección 4.1); un XSS que ya se esté ejecutando puede leer `localStorage` (por eso el énfasis en prevenirlo); `style-src 'unsafe-inline'` (ver 9.4).
@@ -64,12 +64,14 @@ No contiene secretos, tokens, credenciales ni valores reales. Cualquier ejemplo 
 - Por lo tanto, no se almacenan ni gestionan contraseñas de ningún tipo dentro de este proyecto.
 - **Bloqueo de la app (implementado, opcional, en Ajustes › 🔒):**
   - **PIN de 6 a 12 dígitos**, rechazando los triviales (`000000`, `123456`, `121212`…). Nunca se guarda: se almacena solo `PBKDF2-HMAC-SHA256(PIN, sal aleatoria de 16 bytes, 600.000 iteraciones)` en `finanzas-lock`, y se compara en tiempo constante. Todo con la Web Crypto API nativa.
-  - **Freno a la fuerza bruta:** 5 intentos libres; después, esperas de 30 s que se duplican hasta 15 min. Las esperas se guardan, así que cerrar y abrir la app no las salta.
+  - **Freno a la fuerza bruta:** 5 intentos libres; después, esperas de 30 s que se duplican hasta 15 min. Las esperas se guardan, así que cerrar y abrir la app no las salta. El conteo es **el mismo** en la pantalla de bloqueo y en Ajustes (cambiar PIN, desactivar, activar Face ID), y solo se verifica un intento a la vez.
+  - **Límite conocido:** adelantar la hora del teléfono acorta la espera. Cada intento sigue costando una derivación PBKDF2 completa.
   - **Face ID / Touch ID** mediante WebAuthn (llave de acceso de plataforma con `userVerification: required`). Al desbloquear se comprueban el reto aleatorio, el origen, el id de la llave y la bandera de verificación del usuario. El dato biométrico nunca sale del sistema operativo.
   - **Arranque bloqueado:** si el bloqueo está activo, la app se bloquea antes de mostrar cualquier dato. Mientras está bloqueada, el contenido queda oculto e inerte (`inert`), y las acciones que muestran o cambian datos (Atajo `?quickadd=`, importación de la bandeja) esperan al desbloqueo.
   - **Auto-bloqueo** al salir de la app (de inmediato, tras 1 min o tras 5 min) y **difuminado** del contenido mientras está en segundo plano, para que la vista previa del selector de apps no muestre saldos.
-  - Cambiar el PIN o desactivar el bloqueo exige el PIN actual.
-  - **PIN olvidado:** la única salida es borrar los datos locales (doble confirmación escribiendo `BORRAR`) y restaurar una copia de seguridad. No existe una "puerta trasera".
+  - Cambiar el PIN, desactivar el bloqueo o **activar Face ID / Touch ID** exige el PIN actual.
+  - **Al bloquearse, se cancela cualquier ventana de contraseña o PIN abierta** (y la CSS la oculta): ninguna ventana queda usable por encima del bloqueo.
+  - **PIN olvidado:** la única salida es borrar los datos locales (doble confirmación escribiendo `BORRAR`) y restaurar una copia de seguridad. Se borran **todas** las claves de Reckly, incluida la cola del registro rápido; solo queda la preferencia de tema. No existe una "puerta trasera".
   - **Límite honesto:** el bloqueo protege frente a quien tiene el teléfono en la mano. No cifra `localStorage` (para eso está el cifrado del propio iPhone) ni protege si ya se está ejecutando código malicioso en la página.
 
 ## 4. Autenticación y autorización
@@ -77,10 +79,10 @@ No contiene secretos, tokens, credenciales ni valores reales. Cualquier ejemplo 
 - La autenticación se realiza exclusivamente vía **Google Identity Services (OAuth 2.0, flujo de token implícito para SPA)**. Reckly nunca ve, procesa ni almacena una contraseña — la identidad del usuario la verifica Google, no esta app.
 - El scope usado es `drive.file` (acceso solo a archivos creados por la app), ya migrado desde el `spreadsheets` original.
 - Los tokens de acceso:
-  - Tienen vida corta (gestionada por Google, típicamente ~1 hora) y ya se revisan contra `expires_at` antes de reutilizarse. Una respuesta `401` de Google borra el token guardado.
+  - Tienen vida corta (gestionada por Google, típicamente ~1 hora) y ya se revisan contra `expires_at` antes de reutilizarse. Un token vencido se borra del teléfono (queda solo la marca de que hubo sesión) y una respuesta `401` de Google borra todo el registro.
   - Se solicitan de nuevo cuando expiran, **siempre a partir de un toque del usuario** (botón Conectar o la línea de estado); en segundo plano nunca se abre la ventana de Google. No se debe implementar ningún mecanismo para extender su vida artificialmente.
   - El cliente de token se crea con `error_callback`, de modo que una ventana bloqueada o cerrada termina en un error visible en vez de dejar la sincronización esperando indefinidamente.
-  - El usuario tiene una opción visible en Ajustes ("Desconectar Google Drive") para **revocar el acceso** (`google.accounts.oauth2.revoke`) y limpiar el token local — implementado.
+  - El usuario tiene una opción visible en Ajustes ("Desconectar Google Drive") para **revocar el acceso** (`google.accounts.oauth2.revoke`) y limpiar el token local. Si Google no confirma la revocación (sesión ya vencida o sin red), Reckly lo dice y manda a myaccount.google.com/permissions.
 - No existe (ni debe existir) un "rol" o "permiso" interno dentro de la app: cada usuario solo controla su propio dispositivo y su propia hoja de cálculo.
 
 ### 4.1 Modelo real de autorización (por qué no hay controles de servidor)
@@ -115,7 +117,7 @@ Controles implementados en esa entrada, y obligatorios para cualquier futura:
     - Si la fila aún no se había subido, se saca de la cola.
     - Si ya estaba en la hoja, se busca por ese id y se borra.
     - Las filas de antes de existir la columna G no tienen id y no se tocan: no hay forma segura de identificarlas. Saldos igual refleja el saldo corregido.
-- **Respaldo de Chart.js:** si `vendor/chart.umd.min.js` no está publicado, la app carga esa misma versión desde cdnjs. La CSP solo permite esa URL exacta, y se exige el mismo hash SRI, así que un archivo distinto no se ejecuta.
+- **Sin respaldo en CDN (desde la build 2026-12-23-56):** si `vendor/chart.umd.min.js` no carga, las gráficas muestran un aviso; ya no se descarga nada de cdnjs.
 
 ### 5.0 Reporte mensual en PDF (archivo que la app genera)
 
@@ -161,7 +163,7 @@ Todo campo numérico con impacto en cálculos financieros tiene un rango validad
 Estos controles no se pueden activar desde el código; se configuran una sola vez en la interfaz web de GitHub:
 
 - **Secret scanning + Push protection**: Settings → Code security → activar "Secret scanning" y "Push protection". En repositorios públicos, GitHub activa el escaneo básico de secretos automáticamente sin costo; "Push protection" (que bloquea el `push` antes de que el secreto llegue al repo) sí requiere activarse a mano.
-- **Dependabot alerts**: Settings → Code security → activar "Dependabot alerts" y "Dependabot security updates". El archivo de configuración debe estar exactamente en `.github/dependabot.yml` (con punto; un `github/dependabot.yml` sin punto GitHub lo ignora). Hoy vigila el ecosistema `github-actions`, para cuando se agregue algún workflow. Chart.js se carga por CDN y Dependabot **no** lo vigila: su versión se revisa manualmente (ver sección 6).
+- **Dependabot alerts**: Settings → Code security → activar "Dependabot alerts" y "Dependabot security updates". El archivo de configuración debe estar exactamente en `.github/dependabot.yml` (con punto; un `github/dependabot.yml` sin punto GitHub lo ignora). Hoy vigila el ecosistema `github-actions`, para cuando se agregue algún workflow. Chart.js está copiado en `vendor/` y Dependabot **no** lo vigila: su versión se revisa manualmente (ver sección 6).
 - **Protección de la rama principal (`main`)**: Settings → Branches → Add branch protection rule sobre `main`:
   - "Require a pull request before merging" (bloquea el push directo a `main`).
   - "Require approvals" con al menos 1 aprobación — solo tiene sentido real si en algún momento colaboras con alguien más; en un repo de un solo mantenedor, esta regla igual sirve como freno para no fusionar cambios propios sin pasar por una revisión consciente vía PR.
@@ -226,7 +228,7 @@ Todas las peticiones de red del proyecto (`fetch`/`window.open`) apuntan a domin
   - `X-Frame-Options`.
   - `Permissions-Policy` (su soporte vía `<meta>` no es fiable entre navegadores).
   - La directiva `frame-ancestors` **también cae en esta categoría**: el estándar de CSP indica explícitamente que `frame-ancestors` solo se aplica cuando el CSP llega por header HTTP real, no vía `<meta>`. Por eso **no** se incluye en el CSP del `index.html` (el navegador la ignoraría y daría una falsa sensación de protección); la protección anti-clickjacking se hace en JavaScript, como se describe abajo.
-- **Mitigación de clickjacking implementada igual**: ya que la vía de headers está bloqueada, se agregó protección anti-clickjacking en JavaScript (comprobación `window.top !== window.self` que saca la página de cualquier iframe ajeno, con una salida de emergencia que oculta el contenido si ni siquiera se puede leer `window.top` por política de mismo origen).
+- **Mitigación de clickjacking en JavaScript**: si `index.html` o `rapido.html` detectan que están dentro de un marco (`window.top !== window.self`), se ocultan y **no arrancan** (el código termina ahí). Probado con un `iframe` de otro origen y con `sandbox`: no se ve ni se puede tocar nada.
 - **Si en algún momento se quiere el conjunto completo de headers reales**, la única solución es migrar el hosting a una plataforma que sí soporte headers personalizados manteniendo los mismos archivos estáticos (por ejemplo Cloudflare Pages o Netlify, ambos con planes gratuitos) — es un cambio de hosting, no de código, y debe decidirse explícitamente, no aplicarse de forma incremental.
 - **Ya está preparado:** el archivo `_headers` del repositorio trae el conjunto completo: CSP con `frame-ancestors 'none'`, HSTS con `preload`, `X-Content-Type-Options`, `X-Frame-Options: DENY`, `Permissions-Policy`, `Cross-Origin-Opener-Policy: same-origin-allow-popups` (compatible con la ventana de inicio de sesión de Google) y `Cross-Origin-Resource-Policy`. Cloudflare Pages y Netlify lo aplican sin cambiar nada. GitHub Pages lo ignora y no lo publica.
 
@@ -240,7 +242,11 @@ Funcionamiento:
 3. Reckly, al abrirse, al volver a primer plano o al tocar 🔄, llama `{accion:'leer'}`, importa los movimientos y llama `{accion:'confirmar', ids}` para que el script borre las filas ya importadas.
 
 Controles:
-- **Clave secreta** de 192 bits (`crypto.getRandomValues`, 48 caracteres hex) generada por Reckly e incrustada en el código del script. Sin la clave, el script responde "Clave incorrecta" a todo. La clave se guarda en `localStorage` (`atajoClave`) y en el Atajo; **no** es una credencial de Google ni da acceso a nada más que a la bandeja, y **no** se incluye en las copias de seguridad.
+- **Dos claves secretas** de 192 bits (`crypto.getRandomValues`, 48 caracteres hex), generadas por Reckly e incrustadas en el código del script (desde la versión 10):
+  - `atajoClave`: va en el enlace del atajo. Solo permite `agregar` y `cuentas` (lista de nombres).
+  - `atajoClaveApp`: la usa solo Reckly para `leer`, `confirmar`, `guardarCuentas`, `guardarRend` y `desactivar`. Nunca sale del teléfono, salvo hacia la propia bandeja.
+  - Con cualquier otra clave, o con la del atajo en una acción que no le toca, la respuesta es la misma: "Clave incorrecta". Ninguna es una credencial de Google ni va en las copias de seguridad.
+  - **Compatibilidad:** al actualizar, la clave del atajo no cambia, así que los atajos ya creados siguen funcionando. Con bandejas v9 o anteriores Reckly usa la clave del atajo para todo, hasta que el usuario toque "Actualizar mi bandeja".
 - **"Quién tiene acceso: Cualquier usuario"** es necesario porque el Atajo no puede iniciar sesión en Google. La protección real es la clave; el script se ejecuta como el dueño y **solo** puede tocar la pestaña `Bandeja` de esa hoja (`SpreadsheetApp.getActiveSpreadsheet()`, script vinculado a la hoja).
 - **Validación en el script**: tipo contra lista blanca (`Ingreso`/`Egreso`), monto finito, mayor que 0 y como máximo `1e12`, cuenta de hasta 60 caracteres, descripción de hasta 200, neutralización de fórmulas (`= + - @ \t \r`), `LockService` contra escrituras simultáneas y **máximo 500 filas pendientes** (evita que alguien con la clave llene la hoja).
 - **Endurecimiento de la versión 2 del script:**
@@ -251,15 +257,9 @@ Controles:
   - `leer` informa la versión. Si el script del usuario es anterior, Reckly le avisa que lo actualice.
 - **Versión 3 del script (botones rápidos en iPhone y Android):**
   - **Lista de cuentas compartida.** Acciones `guardarCuentas` y `cuentas`. Reckly envía solo los nombres de las cuentas y, si están activas, los de las tarjetas de crédito (con el prefijo `TC: `; nunca números, cupos ni saldos), y solo cuando cambian (compara un hash). Los atajos la leen para mostrar la lista, así que nadie escribe nombres a mano. Si la lista existe, `agregar` rechaza cuentas que no están en ella y guarda el nombre exacto. Máximo 200 cuentas de 60 caracteres, en `PropertiesService`.
-  - **Instalación automática en Android.** Acción `prepararImport` más `doGet?importar=<código>`. Reckly arma la configuración de HTTP Shortcuts, que incluye la URL y la clave. La bandeja la guarda en `CacheService` bajo un código aleatorio de 256 bits, y Reckly abre HTTP Shortcuts con ese enlace.
-    - El código es de **un solo uso**: se borra al entregarse.
-    - **Caduca en 10 minutos.**
-    - Un código inválido o ya usado recibe la misma respuesta genérica `{ok:true}`, que no revela nada.
-    - Es la única respuesta que el script da a una petición GET.
-    - **Riesgo residual:** durante esos 10 minutos, quien vea el enlace completo podría descargar la configuración. Ese enlace solo aparece en el propio teléfono, al tocar el botón.
+  - **Instalación por HTTP Shortcuts (retirada en la versión 10).** La acción `prepararImport` y `doGet?importar=` ya no existen: Android usa su propia app. `doGet` no entrega ningún dato; abrirlo solo sirve para autorizar la bandeja.
   - **Mensajes de error legibles.** Toda respuesta de error incluye `mensaje`, para que los atajos lo muestren en la notificación.
-- **El atajo de Android (HTTP Shortcuts) y el de iPhone (Atajos) guardan la clave de la bandeja** dentro de su configuración. Quien exporte o comparta ese atajo comparte la clave. Respuesta si pasa: "Desactivar botones rápidos", clave nueva y volver a crearlos.
-- **HTTP Shortcuts** es una app de terceros. La elección se basó en que es gratuita, de código abierto (licencia MIT, código revisable en GitHub), sin anuncios, y está en Google Play y F-Droid. Solo recibe el atajo de Reckly: no tiene acceso a Reckly ni a Google.
+- **El atajo del iPhone guarda su clave** dentro del enlace. Quien comparta ese atajo comparte la clave (solo de registro, desde la v10). Respuesta si pasa: "Desactivar botones rápidos", volver a activarlos y crear el atajo de nuevo.
 - **Accesos directos del ícono (Android, `manifest.json` › `shortcuts`).** `?nuevo=egreso` y `?nuevo=ingreso` solo abren el formulario con el tipo elegido: no registran nada por sí solos. Se acepta exactamente esos dos valores, se limpian de la URL y, si la app está bloqueada, esperan al desbloqueo.
 - **Versión 4 del script: sin permisos sobre la cuenta.**
   - La bandeja ya no usa la hoja de cálculo: guarda los movimientos pendientes en las Propiedades del script (`PropertiesService`), su almacenamiento interno, y los códigos de un solo uso en `CacheService`.
@@ -284,13 +284,14 @@ Controles:
   - Valida la URL y la clave antes de usarlas. Envía `{accion:'agregar', tipo, cuenta, monto, desc, cat}` con `text/plain` y `credentials:'omit'`.
   - La categoría solo se acepta al importar si existe en la lista de Reckly para ese tipo.
   - Tarjetas de crédito: una compra viaja como `Egreso` en `TC: tarjeta`; un pago, como `Ingreso` en `TC: tarjeta` con la cuenta de origen en `cat`. Al importar (`agregarDesdeRapido`) la tarjeta y la cuenta de origen deben existir; el pago crea los dos registros ligados por `groupId`.
-  - Quien tenga el enlace (está en el atajo) puede usar la bandeja, igual que con la clave. Respuesta si se filtra: "Desactivar botones rápidos" y volver a activarlos.
+  - Quien tenga el enlace puede registrar movimientos y ver los nombres de cuentas y tarjetas, nada más (bandeja v10). Respuesta si se filtra: "Desactivar botones rápidos" y volver a activarlos.
+  - **Enlace ajeno:** el formulario recuerda la bandeja usada en ese teléfono y, si un enlace apunta a otra, pregunta antes de enviar. Así un enlace enviado por otra persona no se lleva tus movimientos sin que lo notes.
 - **Decisión deliberada: sin bloqueo por intentos fallidos.** Con 192 bits, adivinar la clave es inviable. En cambio, un bloqueo global permitiría a cualquiera que conozca la URL dejar sin servicio al dueño enviando claves falsas. Esto se comprobó en las pruebas y por eso se quitó.
 - **Validación en Reckly al importar**: cada fila pasa por las mismas funciones de la app (`safePositiveAmount`, `cleanText`, `safeDate`); solo se importan movimientos de cuentas que existen; las filas dañadas se descartan; las de una cuenta inexistente quedan en la bandeja y se avisa al usuario. El id de cada movimiento importado deriva del id de la fila, así que un mismo movimiento **nunca** se importa dos veces aunque falle la confirmación.
 - Los movimientos del Atajo **no** pasan la regla de "saldo suficiente": representan gastos que ya ocurrieron. Si una cuenta queda en negativo, Reckly lo avisa.
 - **Llamadas desde Reckly**: `POST` con `Content-Type: text/plain` (evita la petición previa de CORS, que Apps Script no admite) y `credentials: 'omit'` (no envía cookies de Google).
-- **Rotación / revocación**: "Desactivar atajo" en la pantalla del Atajo borra la URL y la clave; la siguiente configuración genera una clave nueva. Para invalidar la clave vieja hay que pegar el código nuevo y volver a implementar (o archivar la implementación en Apps Script › Implementar › Administrar implementaciones).
-- Si la clave se filtra, alguien podría **agregar** movimientos falsos a la bandeja y **leer** los que aún no se importaron (nunca el resto de la hoja). Respuesta: desactivar, generar clave nueva y volver a implementar.
+- **Rotación / revocación**: "Desactivar botones rápidos" trae los movimientos pendientes y llama a `desactivar`: la bandeja deja de aceptar las dos claves al instante, borra saldos, cuentas y pendientes ya importados, y quita su activador. Reckly olvida la URL y las claves. Al volver a activarla se generan claves nuevas. (En bandejas v9 o anteriores solo se apagaba el activador.)
+- Si se filtra la clave del atajo, alguien podría **agregar** movimientos falsos a la bandeja (máximo 20 por minuto y 500 pendientes) y ver los nombres de las cuentas. Respuesta: desactivar y volver a activar.
 
 #### Botón rápido de Android (sin bandeja ni apps de terceros)
 
@@ -315,8 +316,8 @@ Controles:
   - Todo se valida en el script: formato del id y la zona, columnas entre 0 y 1024, saldos ≤ 1e12, tasas de 0 a 100, máximo 200 cuentas y 9 KB.
 - **`leer` no revela saldos**: solo informa si la parte nocturna está activa y el resumen de la última noche (día, interés total, error).
 - **Consistencia con la app**: Reckly sigue siendo la fuente de verdad. Al abrirla calcula los mismos intereses con sus datos, agrega su propia fila en Saldos y vuelve a enviar su estado, que reemplaza el de la bandeja.
-- **Desactivar los botones rápidos** llama antes a `apagarRend`, que marca el estado como inactivo y borra el activador. Después Reckly olvida la URL y la clave.
-- **Riesgo aceptado**: con la clave, alguien podría reemplazar el estado y hacer que la bandeja escriba saldos falsos en **Saldos**. No podría tocar los datos de la app, y la siguiente apertura de Reckly los corrige. Respuesta: la misma que ante una filtración de la clave.
+- **Desactivar los botones rápidos** llama a `desactivar` (v10), que borra el estado y el activador. Después Reckly olvida la URL y las claves.
+- **Cambiar los saldos exige la clave de la app** (v10). Antes bastaba la del atajo para hacer que la bandeja escribiera saldos falsos en **Saldos**.
 
 ## 10. Logging y monitoreo
 
@@ -386,12 +387,12 @@ La capa 4 se marca siempre como **datos no confiables** (por ejemplo, encerrada 
 4. Si cambió `vendor/`, actualizar el `integrity` y verificar el hash contra el publicado.
 5. Si cambió el código de la bandeja, subir `BANDEJA_VERSION`.
 6. Revisar el `diff` en busca de secretos o datos personales (sección 8).
-7. Subir el número de build **en los cuatro lugares de `index.html`**, siempre con el mismo valor (formato `AAAA-MM-DD-NN`, debe ser mayor que el anterior):
+7. Subir el número de build **en los cinco lugares de `index.html`**, siempre con el mismo valor (formato `AAAA-MM-DD-NN`, debe ser mayor que el anterior):
    - `data-build="…"` de `#appBuild`;
    - el texto "Reckly · build …";
-   - `app.js?v=…` y `reporte.js?v=…`.
+   - `tema.js?v=…`, `app.js?v=…` y `reporte.js?v=…`.
 
-   Y el mismo valor en `rapido.js?v=…` de `rapido.html`, para que los teléfonos no usen un formulario rápido guardado de una versión anterior.
+   Y el mismo valor en `tema.js?v=…` y `rapido.js?v=…` de `rapido.html`, para que los teléfonos no usen un formulario rápido guardado de una versión anterior.
 
    La app compara `data-build` con el `index.html` publicado, pedido sin caché, y se actualiza sola. `?v=` obliga al teléfono a descargar el `app.js` nuevo en lugar de usar la copia guardada.
 
@@ -501,4 +502,33 @@ Si se sospecha que el token de Google fue comprometido (por ejemplo, tras detect
 
 ---
 
-*Última actualización de este documento: al momento de la auditoría de seguridad inicial del proyecto. Debe revisarse y actualizarse cada vez que se implemente una recomendación de la auditoría o se agregue una nueva integración externa.*
+## 15. Auditoría del 23 de diciembre de 2026 (build 2026-12-23-56)
+
+Revisión completa de la app web, la bandeja, el registro rápido, la app de Android y los repositorios.
+
+| # | Severidad | Hallazgo | Corrección |
+|---|---|---|---|
+| 1 | Alta | Si Reckly se bloqueaba con una ventana de contraseña abierta, la ventana quedaba usable por encima del bloqueo: permitía poner un PIN nuevo o descargar una copia | Al bloquear se cancela la ventana y se oculta por CSS |
+| 2 | Alta | El PIN se podía probar sin límite desde Ajustes (cambiar PIN, desactivar) | El mismo conteo y las mismas esperas que la pantalla de bloqueo |
+| 3 | Media | La clave del enlace del atajo servía para todo: leer y borrar pendientes y cambiar saldos en la hoja | Dos claves con mínimo privilegio (bandeja v10) |
+| 4 | Media | Enviar varios PIN a la vez contaba como un solo fallo | Un intento a la vez |
+| 5 | Media | Face ID / Touch ID se activaba sin pedir el PIN | Exige el PIN |
+| 6 | Media | Si el navegador impedía salir de un marco ajeno sin avisar, la app quedaba visible dentro | No arranca dentro de un marco (también `rapido.html`) |
+| 7 | Media | "Desactivar" no invalidaba la clave en la bandeja publicada | Acción `desactivar`: rechaza las claves y borra lo guardado |
+| 8 | Baja | "Olvidé mi PIN" dejaba en el teléfono la cola del registro rápido | Borra todas las claves de Reckly |
+| 9 | Baja | "Desconectar" decía "Acceso revocado" aunque Google no lo confirmara | Mensaje según la respuesta real |
+| 10 | Baja | La CSP permitía dos destinos sin uso (`cdnjs.cloudflare.com` y `www.googleapis.com`) | Retirados, junto con la carga de respaldo desde el CDN |
+| 11 | Baja | Un enlace `rapido.html#c=` ajeno enviaba el movimiento a la bandeja de otra persona sin avisar | Pregunta si la bandeja no es la de siempre |
+| 12 | Baja | Código sin uso en la bandeja que entregaba la clave por GET (código de un solo uso) | Eliminado |
+| 13 | Baja | `assetlinks.json` confiaba también en la llave de **prueba** de Android | Solo queda la llave definitiva |
+| 14 | Baja | `privacidad.html` sin CSP; token vencido guardado; ids con `Math.random`; signos ＝＋－＠ sin neutralizar | Corregidos |
+
+**Revisado sin hallazgos:** XSS almacenado (nombres, ids, colores y emojis maliciosos en datos y copias), prototype pollution, formato de URL de la bandeja, cifrado de copias, secretos en el historial de git, avisos conocidos de Chart.js 4.5.1 (OSV: ninguno).
+
+**Android, corregido en el código y pendiente del próximo APK (1.0.5):** `allowBackup="false"`, y la app solo abre direcciones `https://recklyapp.github.io` (otra app instalada podía pedirle abrir cualquier página). Riesgo bajo: el APK no guarda datos y las páginas ajenas se ven con su barra de dirección.
+
+**Riesgos aceptados:** los de la sección 0; el registro rápido no pide PIN (solo agrega movimientos y muestra nombres); los headers HTTP dependen del hosting (9.4).
+
+---
+
+*Última actualización de este documento: 23 de diciembre de 2026. Debe revisarse cada vez que se implemente una recomendación de una auditoría o se agregue una integración externa.*

@@ -3,6 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src 'self'; base-uri 'none'; form-action 'none'; upgrade-insecure-requests">
+<meta name="referrer" content="no-referrer">
 <title>Política de privacidad · Reckly</title>
 <meta name="description" content="Cómo Reckly trata tus datos: todo se guarda en tu teléfono y en tu propia cuenta de Google.">
 <link rel="icon" href="icon-192.png">
@@ -35,7 +37,7 @@
   <div class="wrap">
     <a class="marca" href="./"><img src="icon-192.png" alt=""><b>Reckly</b></a>
     <h1>Política de privacidad</h1>
-    <p class="fecha">Última actualización: 13 de diciembre de 2026</p>
+    <p class="fecha">Última actualización: 23 de diciembre de 2026</p>
   </div>
 </header>
 
@@ -76,7 +78,7 @@
     <h2>4. Permisos de Google y para qué se usan</h2>
     <ul>
       <li><code>drive.file</code>: crear y actualizar únicamente la hoja de Reckly. No da acceso a tus otros archivos de Drive.</li>
-      <li><code>script.projects</code> y <code>script.deployments</code>: crear en tu cuenta la pequeña «bandeja» de Google Apps Script que reciben los botones rápidos (widget, Centro de Control, Ajustes rápidos).</li>
+      <li><code>script.projects</code> y <code>script.deployments</code>: crear en tu cuenta la pequeña «bandeja» de Google Apps Script que recibe los movimientos del botón rápido del iPhone y suma los intereses cada noche. Para eso guarda, dentro de tu propia cuenta de Google, los nombres de tus cuentas y tarjetas, el saldo y la tasa de tus cuentas y los movimientos que Reckly todavía no ha traído.</li>
       <li>La bandeja pide en tu cuenta <code>spreadsheets.currentonly</code> (solo la hoja de Reckly) y <code>script.scriptapp</code> (ejecutarse una vez al día para sumar los intereses de tus cuentas con rendimiento).</li>
     </ul>
     <p>El uso y la transferencia de la información recibida de las API de Google se ajustan a la <a href="https://developers.google.com/terms/api-services-user-data-policy" target="_blank" rel="noopener">Política de datos de usuario de los servicios de API de Google</a>, incluidos los requisitos de uso limitado. Los datos de Google se usan solo para mostrar y respaldar tus finanzas dentro de Reckly; no se usan para publicidad, no se venden y no se usan para entrenar modelos de inteligencia artificial.</p>
@@ -88,7 +90,18 @@
   </section>
 
   <section>
-    <h2>6. Tus opciones</h2>
+    <h2>6. Cómo se protegen</h2>
+    <ul>
+      <li><b>Bloqueo con PIN, Face ID o huella</b> (opcional): tras 5 intentos fallidos hay que esperar, cada vez más tiempo. Al salir de la app, el contenido se oculta.</li>
+      <li><b>Copias cifradas</b> con tu contraseña (AES-256). Reckly no puede recuperarla si la olvidas.</li>
+      <li><b>El enlace de tu botón rápido es personal:</b> no lo compartas. Con él solo se pueden registrar movimientos y ver los nombres de tus cuentas y tarjetas, nunca saldos ni movimientos. Si se filtra, desactiva los botones rápidos en Ajustes y vuelve a activarlos. (Si activaste la bandeja antes del 23 de diciembre de 2026, tócale «Actualizar mi bandeja» para tener esta protección.)</li>
+      <li><b>El formulario rápido no pide el PIN:</b> quien tenga tu teléfono desbloqueado puede agregar movimientos y ver los nombres de tus cuentas, pero no tus saldos.</li>
+      <li>El detalle técnico está en <a href="https://github.com/recklyapp/recklyapp.github.io/blob/main/SECURITY.md" target="_blank" rel="noopener">SECURITY.md</a>.</li>
+    </ul>
+  </section>
+
+  <section>
+    <h2>7. Tus opciones</h2>
     <ul>
       <li><b>Desconectar Google:</b> Reckly › Ajustes › Desconectar Google Drive. También puedes quitar el acceso desde <a href="https://myaccount.google.com/permissions" target="_blank" rel="noopener">myaccount.google.com/permissions</a>.</li>
       <li><b>Borrar tus datos:</b> borra los datos del sitio en tu navegador o desinstala la app, y borra la hoja de Reckly de tu Google Drive.</li>
@@ -97,12 +110,12 @@
   </section>
 
   <section>
-    <h2>7. Menores de edad</h2>
+    <h2>8. Menores de edad</h2>
     <p>Reckly no está dirigida a menores de 13 años y no recopila datos de ellos a sabiendas.</p>
   </section>
 
   <section>
-    <h2>8. Cambios y contacto</h2>
+    <h2>9. Cambios y contacto</h2>
     <p>Si esta política cambia, la fecha de arriba se actualizará. Para preguntas o solicitudes sobre privacidad, escribe en <a href="https://github.com/recklyapp/recklyapp.github.io/issues" target="_blank" rel="noopener">github.com/recklyapp/recklyapp.github.io/issues</a>.</p>
   </section>
 </main>

@@ -7,6 +7,10 @@
 //   el movimiento queda en una cola local que Reckly importa al abrirse. Sin internet ni bandeja.
 (function(){
   'use strict';
+  // Dentro de un marco ajeno no arranca (evita que otra página la use como señuelo).
+  let enmarcada = true;
+  try{ enmarcada = window.top !== window.self; }catch(e){}
+  if(enmarcada){ document.documentElement.style.display = 'none'; return; }
   const URL_RE = /^https:\/\/script\.google\.com\/(?:a\/macros\/[A-Za-z0-9.-]{1,100}\/|macros\/)s\/[A-Za-z0-9_-]{20,200}\/exec$/;
   const CLAVE_RE = /^[a-f0-9]{48}$/;
   const CATEGORIAS = {
@@ -198,6 +202,14 @@
     if(!(monto > 0)){ msg.textContent = 'Escribe el monto.'; $('monto').focus(); return; }
     if(tc && !tarjeta){ msg.textContent = 'Elige la tarjeta.'; return; }
     if((!tc || pago) && !cuenta){ msg.textContent = pago ? 'Elige la cuenta con la que pagas.' : 'Elige la cuenta.'; return; }
+    // Un enlace de otra persona enviaría tus movimientos a SU bandeja: si no es la que se usó
+    // siempre en este teléfono, se pregunta antes de enviar nada.
+    if(!local){
+      const usada = leerLocal('bandeja');
+      if(usada && usada !== config.url && !confirm('Este enlace usa una bandeja distinta a la de siempre.\n\nAcepta solo si acabas de reinstalar tus botones rápidos en Reckly. Si el enlace te lo envió otra persona, cancela.')){
+        msg.textContent = 'No se envió nada.'; return;
+      }
+    }
     const g = $('guardar');
     g.disabled = true; g.textContent = 'Guardando…'; msg.textContent = '';
     try{
@@ -222,6 +234,7 @@
         texto = resumen + ' Se agrega a Reckly en cuanto la abras.';
       } else {
         await bandeja(Object.assign({ accion: 'agregar' }, mov));
+        guardarLocal('bandeja', config.url);
         texto = resumen + ' Se verá en Reckly al abrirla. Ya puedes cerrar esta ventana.';
       }
       if(tc) guardarLocal('tarjeta', tarjeta);
