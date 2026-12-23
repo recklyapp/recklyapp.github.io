@@ -30,7 +30,7 @@
 <meta http-equiv="Permissions-Policy" content="camera=(), microphone=(), geolocation=(), payment=(), usb=()">
 
 <!-- Tema (claro / oscuro / automático): se aplica antes de pintar para que no haya parpadeo. -->
-<script src="tema.js?v=2026-12-11-54"></script>
+<script src="tema.js?v=2026-12-23-55"></script>
 <script src="https://accounts.google.com/gsi/client" async defer referrerpolicy="strict-origin-when-cross-origin"></script>
 <!-- Chart.js 4.5.1 servido desde este repositorio + Subresource Integrity (mismo hash publicado por cdnjs). -->
 <script src="vendor/chart.umd.min.js" integrity="sha512-WoViKhKD4qI2WruSZqv9+kvM4WfFhUMQCLN4QlDTt5aU56fLQy2gYoxWIqlEnXqJy/+Ac5q/hk1oWfqnMDhwMA=="></script>
@@ -141,7 +141,16 @@
   .cuenta-card .badge{font-size:9px; background:var(--up-soft); color:var(--up); padding:2px 6px; border-radius:6px; font-weight:700; align-self:flex-start;}
   .cuenta-card.add{align-items:center; justify-content:center; color:var(--mint-deep); border-style:dashed; border-color:var(--mint-soft); font-size:22px; min-height:74px; box-shadow:none;}
 
+  .ticker-usado{display:flex; align-items:baseline; justify-content:space-between; gap:12px; margin-top:14px; padding-top:12px; border-top:1px solid rgba(255,255,255,.14); position:relative; z-index:1;}
+  .ticker-usado span{font-size:10.5px; letter-spacing:.1em; text-transform:uppercase; opacity:.65;}
+  .ticker-usado b{font-size:18px; font-weight:700; letter-spacing:-.01em;}
+  .mov-marco{position:relative;}
   .mov-list{display:flex; flex-direction:column; gap:7px;}
+  .mov-list > *{flex-shrink:0;}
+  .mov-list.con-scroll{overflow-y:auto; overflow-x:hidden; -webkit-overflow-scrolling:touch; scrollbar-width:none; padding-right:10px;}
+  .mov-list.con-scroll::-webkit-scrollbar{display:none;}
+  .mov-barra{display:none; position:absolute; top:0; bottom:0; right:0; width:4px; border-radius:4px; background:var(--line); pointer-events:none; overflow:hidden;}
+  .mov-barra i{display:block; width:100%; height:28px; border-radius:4px; background:var(--ink-soft); opacity:.55;}
   .mov-item{background:var(--card); border:1px solid var(--line); border-radius:14px; padding:11px 12px; display:flex; align-items:center; gap:10px; box-shadow:0 1px 3px rgba(21,34,56,.05);}
   .mov-icon{width:32px; height:32px; border-radius:10px; display:flex; align-items:center; justify-content:center; font-size:14px; font-weight:700; flex-shrink:0;}
   .mov-icon.in{background:var(--up-soft); color:var(--up);}
@@ -152,8 +161,8 @@
   .mov-amt{font-size:13.5px; font-weight:700; flex-shrink:0;}
   .mov-amt.in{color:var(--up);} .mov-amt.out{color:var(--down);}
   .mov-swipe{position:relative; border-radius:14px; overflow:hidden;}
-  .mov-swipe .mov-item{position:relative; z-index:1; touch-action:pan-y; user-select:none; -webkit-user-select:none; -webkit-touch-callout:none; cursor:pointer; will-change:transform;}
-  .mov-swipe.arrastrando .mov-item{transition:none;}
+  .mov-swipe .mov-item{position:relative; z-index:1; touch-action:pan-y; user-select:none; -webkit-user-select:none; -webkit-touch-callout:none; cursor:pointer;}
+  .mov-swipe.arrastrando .mov-item{transition:none; will-change:transform;}
   .mov-del{position:absolute; inset:1px; border:none; border-radius:13px; background:var(--down); color:#fff; font-size:11.5px; font-weight:700; display:flex; align-items:center; justify-content:flex-end; padding:0 24px 0 14px; cursor:pointer; visibility:hidden; white-space:nowrap; font-family:inherit; transition:background-color .15s ease;}
   .mov-del-lbl{display:flex; flex-direction:column; align-items:center; gap:3px; opacity:var(--p, 0); transform:scale(calc(.75 + .25 * var(--p, 0)));}
   .mov-del-lbl svg{width:19px; height:19px; fill:none; stroke:currentColor; stroke-width:2; stroke-linecap:round; stroke-linejoin:round;}
@@ -409,9 +418,9 @@
   .ind-label{font-size:11.5px; font-weight:700; color:var(--ink-soft); margin-left:4px;}
   .tc-activate-link{width:100%; margin-top:14px; padding:11px; border-radius:12px; border:1px dashed var(--line); background:transparent; color:var(--ink-soft); font-size:12px; font-weight:600; cursor:pointer;}
   .tc-activate-link:active{background:var(--card);}
-  .pager-viewport{overflow-x:auto; scroll-snap-type:x mandatory; -webkit-overflow-scrolling:touch; scrollbar-width:none;}
+  .pager-viewport{overflow-x:auto; overflow-y:hidden; scroll-snap-type:x mandatory; -webkit-overflow-scrolling:touch; scrollbar-width:none;}
   .pager-viewport::-webkit-scrollbar{display:none;}
-  .pager-track{display:flex;}
+  .pager-track{display:flex; align-items:flex-start;}
   .pager-page{flex:0 0 100%; min-width:100%; scroll-snap-align:start;}
 
   .chart-card{background:var(--card); border:1px solid var(--line); border-radius:14px; padding:14px; margin-bottom:8px; box-shadow:0 1px 3px rgba(21,34,56,.05);}
@@ -565,7 +574,7 @@
         <div class="cuentas" id="cuentasGrid"></div>
 
         <div class="section-title">Movimientos recientes</div>
-        <div class="mov-list" id="movList"></div>
+        <div class="mov-marco"><div class="mov-list" id="movList"></div><div class="mov-barra" aria-hidden="true"><i></i></div></div>
 
         <button class="tc-activate-link" id="btnActivarTC" style="display:none;">💳 ¿Usas tarjetas de crédito? Actívalas aquí</button>
 
@@ -576,19 +585,20 @@
         <div class="ticker">
           <div class="ticker-row">
             <div class="clickable" id="tickerInfoTC">
-              <div class="label">Cupo total disponible <span class="chev">▾</span></div>
+              <div class="label">Cupo disponible <span class="chev">▾</span></div>
               <div class="total num" id="totalTC">$ 0</div>
               <div class="sub" id="tarjetasCount">Sin tarjetas todavía</div>
             </div>
             <button class="eye-btn" id="btnEyeTC" aria-label="Ocultar saldos"></button>
           </div>
+          <div class="ticker-usado"><span>Cupo usado</span><b class="num" id="usadoTC">$ 0</b></div>
         </div>
 
         <div class="section-title">Tarjetas de crédito</div>
         <div class="cuentas" id="tarjetasGrid"></div>
 
         <div class="section-title">Movimientos recientes</div>
-        <div class="mov-list" id="movListTC"></div>
+        <div class="mov-marco"><div class="mov-list" id="movListTC"></div><div class="mov-barra" aria-hidden="true"><i></i></div></div>
       </div>
 
       <div class="pager-page" id="pageGraficasTC">
@@ -670,7 +680,7 @@
     <a class="guide-link" href="privacidad.html" target="_blank" rel="noopener" style="text-decoration:none;">🔏 Política de privacidad <span>›</span></a>
     <button class="guide-link" id="btnDisconnectGoogle" style="color:var(--down);">🔌 Desconectar Google Drive <span>›</span></button>
 
-    <div id="appBuild" data-build="2026-12-11-54" style="font-size:11px; color:var(--ink-soft); margin:14px 0 10px;">Reckly · build 2026-12-11-54</div>
+    <div id="appBuild" data-build="2026-12-23-55" style="font-size:11px; color:var(--ink-soft); margin:14px 0 10px;">Reckly · build 2026-12-23-55</div>
     <div class="sheet-actions">
       <button class="btn primary" id="cancelSettings">Cerrar</button>
     </div>
@@ -1399,7 +1409,7 @@
 
 <!-- "?v=" con la versión: cuando hay una versión nueva, el navegador descarga el app.js nuevo
      en lugar de usar el guardado en caché. Debe coincidir con data-build de #appBuild. -->
-<script src="reporte.js?v=2026-12-11-54"></script>
-<script src="app.js?v=2026-12-11-54"></script>
+<script src="reporte.js?v=2026-12-23-55"></script>
+<script src="app.js?v=2026-12-23-55"></script>
 </body>
 </html>

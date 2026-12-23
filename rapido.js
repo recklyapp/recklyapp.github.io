@@ -15,10 +15,17 @@
     Egreso: [['Mercado','🛒'],['Comida fuera','🍔'],['Salidas','🍻'],['Entretenimiento','🎬'],['Transporte','🚌'],['Carro y moto','⛽'],['Vivienda','🏠'],['Servicios','💡'],['Suscripciones','📺'],['Salud','🏥'],['Cuidado personal','💇'],['Ropa','👕'],['Educación','🎓'],['Viajes','✈️'],['Regalos','🎁'],['Mascotas','🐾'],['Deudas','💳'],['Otros','📦']]
   };
   const $ = id => document.getElementById(id);
-  let config = null, tipo = 'Egreso', cuenta = '';
+  let config = null;
   let local = false, cuentasLocales = [];
+  // Las tarjetas de crédito viajan en la misma lista que las cuentas, con este prefijo
+  // (igual que en la hoja de Google). app.js usa el mismo: claveTarjetaRapido().
+  const PREFIJO_TC = 'TC: ';
+  const esTarjeta = n => n.startsWith(PREFIJO_TC);
+  let medio = 'cuenta';        // 'cuenta' | 'tarjeta'
+  let entra = false;           // false: Egreso / Compra · true: Ingreso / Pago de la tarjeta
+  let cuenta = '', tarjeta = '';
+  let lista = null;            // null mientras carga
   const COLA = 'reckly-rapido-cola';
-
   // ---- Configuración desde el fragmento ----
   // Con "c=" en el fragmento es el enlace del iPhone; sin él, el botón de Android.
   const conEnlace = /(?:^#|&)c=/.test(location.hash);
@@ -38,6 +45,14 @@
     try{
       const d = JSON.parse(localStorage.getItem('finanzas-data') || 'null');
       if(d && Array.isArray(d.cuentas)) cuentasLocales = d.cuentas.map(c=>c && c.nombre).filter(n=>typeof n === 'string' && n).slice(0, 200);
+      const aj = JSON.parse(localStorage.getItem('finanzas-settings') || 'null');
+      if(aj && aj.tcActivado && d && Array.isArray(d.tarjetas)){
+        d.tarjetas.forEach(t=>{
+          if(!t || typeof t.nombre !== 'string' || !t.nombre) return;
+          const clave = (PREFIJO_TC + t.nombre).trim().slice(0, 60);
+          if(!cuentasLocales.includes(clave)) cuentasLocales.push(clave);
+        });
+      }
     }catch(e){ cuentasLocales = []; }
   }
   if(!config && !local){ $('vistaError').hidden = false; return; }
@@ -80,35 +95,63 @@
     return j;
   }
 
-  // ---- Tipo ----
-  function ponerTipo(t){
-    tipo = t;
-    $('tEgreso').classList.toggle('on', t === 'Egreso');
-    $('tIngreso').classList.toggle('on', t === 'Ingreso');
+  // ---- Cuentas o tarjeta de crédito, y tipo de movimiento ----
+  const conTarjeta = ()=> medio === 'tarjeta';
+  const esPago = ()=> conTarjeta() && entra;
+  const textoTipo = ()=> conTarjeta() ? (entra ? 'Pago' : 'Compra') : (entra ? 'Ingreso' : 'Egreso');
+  function pintar(){
+    const tc = conTarjeta();
+    [['mCuenta', !tc], ['mTarjeta', tc], ['tIngreso', entra], ['tEgreso', !entra]].forEach(([id, on])=>{
+      $(id).classList.toggle('on', on); $(id).setAttribute('aria-pressed', String(on));
+    });
+    $('tIngreso').textContent = tc ? 'Pago' : 'Ingreso';
+    $('tEgreso').textContent = tc ? 'Compra' : 'Egreso';
+    $('campoTarjeta').hidden = !tc;
+    $('campoCuenta').hidden = tc && !entra;
+    $('lblCuenta').textContent = tc ? '¿Desde qué cuenta pagas?' : 'Cuenta';
+    $('campoCategoria').hidden = esPago(); // los pagos de tarjeta no llevan categoría
+    $('desc').placeholder = esPago() ? 'Ej. Pago del mes' : 'Ej. Almuerzo';
     const g = $('guardar');
-    g.textContent = t === 'Egreso' ? 'Guardar egreso' : 'Guardar ingreso';
-    g.classList.toggle('ingreso', t === 'Ingreso');
+    g.classList.toggle('ingreso', entra);
+    g.textContent = 'Guardar ' + textoTipo().toLowerCase();
+    // Categorías: las compras con tarjeta usan las mismas de los egresos.
+    const cats = CATEGORIAS[entra && !tc ? 'Ingreso' : 'Egreso'];
     const sel = $('categoria'), previa = sel.value;
     sel.textContent = '';
     const o0 = document.createElement('option'); o0.value = ''; o0.textContent = 'Sin categoría'; sel.appendChild(o0);
-    CATEGORIAS[t].forEach(([v, e])=>{ const o = document.createElement('option'); o.value = v; o.textContent = e + ' ' + v; sel.appendChild(o); });
-    if(CATEGORIAS[t].some(c=>c[0] === previa)) sel.value = previa;
+    cats.forEach(([v, e])=>{ const o = document.createElement('option'); o.value = v; o.textContent = e + ' ' + v; sel.appendChild(o); });
+    if(cats.some(c=>c[0] === previa)) sel.value = previa;
   }
-  $('tEgreso').onclick = ()=>ponerTipo('Egreso');
-  $('tIngreso').onclick = ()=>ponerTipo('Ingreso');
+  function cambiar(m, e){ medio = m; entra = e; $('msg').textContent = ''; pintar(); }
+  $('mCuenta').onclick = ()=>cambiar('cuenta', false);
+  $('mTarjeta').onclick = ()=>cambiar('tarjeta', false);
+  $('tEgreso').onclick = ()=>cambiar(medio, false);
+  $('tIngreso').onclick = ()=>cambiar(medio, true);
   // El widget de Android abre ?tipo=Egreso o ?tipo=Ingreso.
-  const tipoInicial = new URLSearchParams(location.search).get('tipo');
-  ponerTipo(tipoInicial === 'Ingreso' ? 'Ingreso' : 'Egreso');
+  entra = new URLSearchParams(location.search).get('tipo') === 'Ingreso';
+  // Si la última vez había tarjetas, el selector se muestra desde el inicio (sin saltos al cargar).
+  $('medio').hidden = leerLocal('hay-tc') !== '1';
+  pintar();
 
   // ---- Monto ----
   $('monto').addEventListener('input', ()=>{ $('monto').value = formatear($('monto').value); $('msg').textContent = ''; });
   setTimeout(()=>{ try{ $('monto').focus(); }catch(e){} }, 250);
 
-  // ---- Cuentas (las comparte Reckly con la bandeja) ----
-  function pintarCuentas(lista){
-    const box = $('cuentas');
+  // ---- Cuentas y tarjetas (las comparte Reckly con la bandeja) ----
+  function recibirLista(l){
+    lista = l;
+    const hay = lista.some(esTarjeta);
+    guardarLocal('hay-tc', hay ? '1' : '0');
+    $('medio').hidden = !hay;
+    if(!hay && conTarjeta()) cambiar('cuenta', false);
+    cuenta = pintarChips('cuentas', lista.filter(n=>!esTarjeta(n)), 'cuenta', n=>{ cuenta = n; });
+    tarjeta = pintarChips('tarjetas', lista.filter(esTarjeta), 'tarjeta', n=>{ tarjeta = n; });
+  }
+  // Dibuja los botones y devuelve el elegido: el último usado o, si solo hay uno, ese.
+  function pintarChips(id, nombres, recuerdo, elegir){
+    const box = $(id);
     box.textContent = '';
-    if(!lista.length){
+    if(!nombres.length){
       const d = document.createElement('div'); d.className = 'cargando';
       d.textContent = local ? 'Todavía no hay cuentas en este teléfono. Abre Reckly y crea una.' : 'Abre Reckly una vez para que tus cuentas aparezcan aquí.';
       box.appendChild(d);
@@ -117,28 +160,32 @@
         b.style.marginTop = '8px'; b.onclick = ()=>{ location.href = 'index.html'; };
         box.appendChild(b);
       }
-      return;
+      return '';
     }
-    const ultima = leerLocal('cuenta');
-    cuenta = lista.includes(ultima) ? ultima : (lista.length === 1 ? lista[0] : '');
-    lista.forEach(nombre=>{
+    const ultima = leerLocal(recuerdo);
+    const inicial = nombres.includes(ultima) ? ultima : (nombres.length === 1 ? nombres[0] : '');
+    nombres.forEach(nombre=>{
       const b = document.createElement('button');
-      b.type = 'button'; b.textContent = nombre;
-      b.classList.toggle('on', nombre === cuenta);
-      b.onclick = ()=>{ cuenta = nombre; [...box.children].forEach(x=>x.classList.toggle('on', x === b)); $('msg').textContent = ''; };
+      b.type = 'button'; b.textContent = esTarjeta(nombre) ? nombre.slice(PREFIJO_TC.length) : nombre;
+      b.classList.toggle('on', nombre === inicial);
+      b.onclick = ()=>{ elegir(nombre); guardarLocal(recuerdo, nombre); [...box.children].forEach(x=>x.classList.toggle('on', x === b)); $('msg').textContent = ''; };
       box.appendChild(b);
     });
+    return inicial;
   }
   function cargarCuentas(){
-    if(local){ pintarCuentas(cuentasLocales); return; }
+    if(local){ recibirLista(cuentasLocales); return; }
     bandeja({ accion: 'cuentas' })
-      .then(j=> pintarCuentas(Array.isArray(j.cuentas) ? j.cuentas.filter(c=>typeof c === 'string').slice(0, 200) : []))
+      .then(j=> recibirLista(Array.isArray(j.cuentas) ? j.cuentas.filter(c=>typeof c === 'string').slice(0, 200) : []))
       .catch(e=>{
-        const box = $('cuentas'); box.textContent = '';
-        const d = document.createElement('div'); d.className = 'cargando'; d.textContent = e.message + ' ';
-        const r = document.createElement('button'); r.type = 'button'; r.className = 'sec'; r.textContent = 'Reintentar';
-        r.style.marginTop = '8px'; r.onclick = ()=>{ box.innerHTML = '<div class="cargando">Cargando tus cuentas…</div>'; cargarCuentas(); };
-        box.append(d, r);
+        ['cuentas', 'tarjetas'].forEach(id=>{
+          const box = $(id); box.textContent = '';
+          const d = document.createElement('div'); d.className = 'cargando'; d.textContent = e.message + ' ';
+          const r = document.createElement('button'); r.type = 'button'; r.className = 'sec'; r.textContent = 'Reintentar';
+          r.style.marginTop = '8px';
+          r.onclick = ()=>{ ['cuentas', 'tarjetas'].forEach(x=>{ $(x).innerHTML = '<div class="cargando">Cargando…</div>'; }); cargarCuentas(); };
+          box.append(d, r);
+        });
       });
   }
   cargarCuentas();
@@ -147,12 +194,21 @@
   $('guardar').onclick = async ()=>{
     const monto = valorMonto();
     const msg = $('msg');
+    const tc = conTarjeta(), pago = esPago(), que = textoTipo();
     if(!(monto > 0)){ msg.textContent = 'Escribe el monto.'; $('monto').focus(); return; }
-    if(!cuenta){ msg.textContent = 'Elige la cuenta.'; return; }
+    if(tc && !tarjeta){ msg.textContent = 'Elige la tarjeta.'; return; }
+    if((!tc || pago) && !cuenta){ msg.textContent = pago ? 'Elige la cuenta con la que pagas.' : 'Elige la cuenta.'; return; }
     const g = $('guardar');
     g.disabled = true; g.textContent = 'Guardando…'; msg.textContent = '';
     try{
-      const mov = { tipo, cuenta, monto, desc: $('desc').value.trim().slice(0, 200), cat: $('categoria').value };
+      // Formato que ya entiende cualquier bandeja instalada (no hay que actualizarla):
+      //   compra con tarjeta → Egreso en "TC: tarjeta"
+      //   pago de la tarjeta → Ingreso en "TC: tarjeta", con la cuenta de origen en "cat"
+      const mov = { tipo: entra ? 'Ingreso' : 'Egreso', cuenta: tc ? tarjeta : cuenta, monto,
+        desc: $('desc').value.trim().slice(0, 200), cat: pago ? cuenta : $('categoria').value };
+      const nombreTC = tarjeta.slice(PREFIJO_TC.length);
+      const resumen = que + ' de $ ' + monto.toLocaleString('es-CO', monto % 1 ? { minimumFractionDigits: 2, maximumFractionDigits: 2 } : { maximumFractionDigits: 0 })
+        + (pago ? ' a ' + nombreTC + ' desde ' + cuenta : tc ? ' con ' + nombreTC : ' en ' + cuenta) + '.';
       let texto;
       if(local){
         // Cola local que Reckly importa al abrirse (máximo 100 pendientes).
@@ -163,20 +219,21 @@
         cola.push(Object.assign({ id: crypto.randomUUID(), fecha: new Date().toISOString() }, mov));
         try{ localStorage.setItem(COLA, JSON.stringify(cola)); }
         catch(e){ throw new Error('No se pudo guardar en este teléfono. Abre Reckly y regístralo desde ahí.'); }
-        texto = (tipo === 'Egreso' ? 'Egreso' : 'Ingreso') + ' de $ ' + monto.toLocaleString('es-CO', monto % 1 ? { minimumFractionDigits: 2, maximumFractionDigits: 2 } : { maximumFractionDigits: 0 }) + ' en ' + cuenta + '. Se agrega a Reckly en cuanto la abras.';
+        texto = resumen + ' Se agrega a Reckly en cuanto la abras.';
       } else {
-        const j = await bandeja(Object.assign({ accion: 'agregar' }, mov));
-        texto = String(j.mensaje || '').replace(/^✅\s*/, '') + ' Ya puedes cerrar esta ventana.';
+        await bandeja(Object.assign({ accion: 'agregar' }, mov));
+        texto = resumen + ' Se verá en Reckly al abrirla. Ya puedes cerrar esta ventana.';
       }
-      guardarLocal('cuenta', cuenta);
+      if(tc) guardarLocal('tarjeta', tarjeta);
+      if(!tc || pago) guardarLocal('cuenta', cuenta);
       $('vistaForm').hidden = true;
       $('vistaExito').hidden = false;
-      $('exitoTitulo').textContent = tipo === 'Egreso' ? 'Egreso guardado' : 'Ingreso guardado';
+      $('exitoTitulo').textContent = que + (que === 'Compra' ? ' guardada' : ' guardado');
       $('exitoTexto').textContent = texto;
     }catch(e){
       msg.textContent = e.message;
     }finally{
-      g.disabled = false; ponerTipo(tipo);
+      g.disabled = false; pintar();
     }
   };
   $('otro').onclick = ()=>{

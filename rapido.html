@@ -12,7 +12,7 @@
 <meta name="referrer" content="no-referrer">
 <meta name="theme-color" content="#f0f3f7">
 <meta name="robots" content="noindex">
-<script src="tema.js?v=2026-12-11-54"></script>
+<script src="tema.js?v=2026-12-23-55"></script>
 <style>
   :root{ --ink:#152238; --ink-soft:#3c4a63; --gris:#7a8699; --paper:#f0f3f7; --card:#fff; --line:#e4e8f0;
     --mint:#159a80; --mint-soft:#d9f5ec; --down:#c1443c; --down-soft:#fbe6e4; --solid:#152238; --seg-on:#fff; }
@@ -32,6 +32,10 @@
   .seg button{flex:1; border:none; background:transparent; border-radius:10px; padding:11px; font-size:15px; font-weight:700; color:var(--ink-soft); font-family:inherit;}
   .seg button.on.egreso{background:var(--seg-on); color:var(--down); box-shadow:0 1px 3px rgba(21,34,56,.12);}
   .seg button.on.ingreso{background:var(--seg-on); color:var(--mint); box-shadow:0 1px 3px rgba(21,34,56,.12);}
+  .seg.medio{margin-bottom:10px;}
+  .seg.medio button{padding:9px 6px; font-size:13.5px;}
+  .seg.medio button.on{background:var(--seg-on); color:var(--ink); box-shadow:0 1px 3px rgba(21,34,56,.12);}
+  html[data-tema="oscuro"] .seg.medio button.on{box-shadow:none;}
   .monto{background:var(--card); border:1px solid var(--line); border-radius:16px; padding:14px 16px; margin-bottom:14px; text-align:center;}
   .monto label{display:block; font-size:11px; font-weight:700; letter-spacing:.06em; text-transform:uppercase; color:var(--gris);}
   .monto div{display:flex; align-items:center; justify-content:center; gap:6px;}
@@ -69,19 +73,28 @@
   </section>
 
   <section id="vistaForm" hidden>
-    <div class="seg" role="tablist">
-      <button type="button" class="ingreso" id="tIngreso" data-tipo="Ingreso">Ingreso</button>
-      <button type="button" class="egreso on" id="tEgreso" data-tipo="Egreso">Egreso</button>
+    <!-- Solo aparece si hay tarjetas de crédito en Reckly. -->
+    <div class="seg medio" id="medio" role="group" aria-label="Dónde registrar" hidden>
+      <button type="button" class="on" id="mCuenta" aria-pressed="true">🏦 Cuentas</button>
+      <button type="button" id="mTarjeta" aria-pressed="false">💳 Tarjeta de crédito</button>
+    </div>
+    <div class="seg" role="group" aria-label="Tipo de movimiento">
+      <button type="button" class="ingreso" id="tIngreso" aria-pressed="false">Ingreso</button>
+      <button type="button" class="egreso on" id="tEgreso" aria-pressed="true">Egreso</button>
     </div>
     <div class="monto">
       <label for="monto">Monto</label>
       <div><b>$</b><input id="monto" inputmode="decimal" autocomplete="off" placeholder="0" aria-label="Monto"></div>
     </div>
-    <div class="campo">
-      <label>Cuenta</label>
+    <div class="campo" id="campoTarjeta" hidden>
+      <label>Tarjeta</label>
+      <div class="chips" id="tarjetas"><div class="cargando">Cargando tus tarjetas…</div></div>
+    </div>
+    <div class="campo" id="campoCuenta">
+      <label id="lblCuenta">Cuenta</label>
       <div class="chips" id="cuentas"><div class="cargando">Cargando tus cuentas…</div></div>
     </div>
-    <div class="campo">
+    <div class="campo" id="campoCategoria">
       <label for="categoria">Categoría (opcional)</label>
       <select id="categoria"></select>
     </div>
@@ -103,6 +116,6 @@
     </div>
   </section>
 </main>
-<script src="rapido.js?v=2026-12-11-54"></script>
+<script src="rapido.js?v=2026-12-23-55"></script>
 </body>
 </html>

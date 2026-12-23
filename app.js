@@ -1532,6 +1532,38 @@
     return changed;
   }
 
+  // ---------- Listas de movimientos: 5 a la vista y el resto deslizando dentro ----------
+  // Así las cuentas y tarjetas de arriba no se pierden al revisar los movimientos.
+  const MOVS_A_LA_VISTA = 5, MOVS_EN_LISTA = 100;
+  function ajustarListaMovs(lista){
+    const filas = lista.querySelectorAll('.mov-swipe');
+    const barra = lista.parentElement.querySelector('.mov-barra');
+    const hay = filas.length > MOVS_A_LA_VISTA;
+    lista.classList.toggle('con-scroll', hay);
+    barra.style.display = hay ? 'block' : 'none';
+    // Si llegó un movimiento nuevo, se vuelve arriba para que se vea.
+    const primero = filas.length ? filas[0].dataset.id : '';
+    if(lista.dataset.primero !== primero){ lista.dataset.primero = primero; lista.scrollTop = 0; }
+    if(!hay){ lista.style.maxHeight = ''; return; }
+    const alto = filas[MOVS_A_LA_VISTA - 1].getBoundingClientRect().bottom - filas[0].getBoundingClientRect().top;
+    if(alto > 0) lista.style.maxHeight = Math.ceil(alto) + 'px';
+    pintarBarraMovs(lista);
+  }
+  // Barra fina a la derecha (el iPhone esconde la suya): indica que hay más y dónde vas.
+  function pintarBarraMovs(lista){
+    const barra = lista.parentElement.querySelector('.mov-barra'), pulgar = barra.firstElementChild;
+    const total = lista.scrollHeight, visto = lista.clientHeight;
+    if(!visto || total <= visto) return;
+    const alto = Math.max(28, visto * visto / total);
+    pulgar.style.height = alto + 'px';
+    pulgar.style.transform = 'translateY(' + Math.min(1, Math.max(0, lista.scrollTop / (total - visto))) * (visto - alto) + 'px)';
+  }
+  ['movList', 'movListTC'].forEach(id=>{
+    const lista = document.getElementById(id);
+    lista.addEventListener('scroll', ()=>pintarBarraMovs(lista), { passive: true });
+  });
+  window.addEventListener('resize', ()=>['movList', 'movListTC'].forEach(id=>ajustarListaMovs(document.getElementById(id))));
+
   // ---------- Render ----------
   let suprimirClickReorden = false; // true justo después de soltar una cuenta arrastrada
   // Cada saldo se oculta por separado: el ojo del total solo oculta el total, y el ojo de
@@ -1539,6 +1571,9 @@
   function renderTarjetas(){
     const totalTC = data.tarjetas.filter(t=>t.incluirTotal).reduce((a,t)=>a+cupoDisponible(t.nombre),0);
     document.getElementById('totalTC').textContent = settings.ocultarTC ? '•••••••' : fmt(totalTC);
+    // Cupo usado: compras que aún no se han pagado, de las mismas tarjetas que suman al total.
+    const usadoTC = data.tarjetas.filter(t=>t.incluirTotal).reduce((a,t)=>a+cupoUtilizadoTarjeta(t.nombre),0);
+    document.getElementById('usadoTC').textContent = settings.ocultarTC ? '•••••' : fmt(redondear2(usadoTC));
     document.getElementById('tarjetasCount').textContent =
       data.tarjetas.length ? data.tarjetas.length + ' tarjeta' + (data.tarjetas.length>1?'s':'') + ' · ' + data.tarjetas.filter(t=>t.incluirTotal).length + ' en el total' : 'Sin tarjetas todavía';
     pintarOjo(document.getElementById('btnEyeTC'), settings.ocultarTC);
@@ -1587,7 +1622,7 @@
 
     const listTC = document.getElementById('movListTC');
     if(listTC){
-      const recientesTC = [...data.movimientosTC].reverse().slice(0,30);
+      const recientesTC = [...data.movimientosTC].reverse().slice(0, MOVS_EN_LISTA);
       if(!recientesTC.length){
         listTC.innerHTML = '<div class="empty">Todavía no has registrado movimientos de tarjetas.<br>Toca "Registrar movimiento" para empezar.</div>';
       } else {
@@ -1604,6 +1639,7 @@
           </div></div>`;
         }).join('');
       }
+      ajustarListaMovs(listTC);
     }
   }
 
@@ -1656,7 +1692,7 @@
     movSelect.innerHTML = data.cuentas.map(c=>`<option value="${escapeHtml(c.nombre)}">${emojiPrefijo(c.emoji)}${escapeHtml(c.nombre)}</option>`).join('');
 
     const list = document.getElementById('movList');
-    const recientes = [...data.movimientos].reverse().slice(0,30);
+    const recientes = [...data.movimientos].reverse().slice(0, MOVS_EN_LISTA);
     if(!recientes.length){
       list.innerHTML = '<div class="empty">Todavía no has registrado movimientos.<br>Toca "Registrar movimiento" para empezar.</div>';
     } else {
@@ -1673,6 +1709,7 @@
         </div></div>`;
       }).join('');
     }
+    ajustarListaMovs(list);
 
     renderTarjetas();
 
@@ -3169,6 +3206,77 @@ function salida_(obj) {
   document.getElementById('btnActivarApiCloud').onclick = ()=> window.open(URL_API_CLOUD, '_blank', 'noopener');
   document.getElementById('btnAbrirBandeja').onclick = ()=>{ if(ATAJO_URL_RE.test(settings.atajoUrl || '')) window.open(settings.atajoUrl, '_blank', 'noopener'); };
 
+  // ---------- Movimientos del registro rápido (bandeja del iPhone y cola de Android) ----------
+  // Las tarjetas de crédito viajan en la misma lista que las cuentas, con el prefijo "TC: ":
+  //   Egreso en "TC: tarjeta"  → compra (cat = categoría)
+  //   Ingreso en "TC: tarjeta" → pago de la tarjeta (cat = cuenta de la que sale el dinero)
+  // Así funciona con cualquier bandeja ya instalada. rapido.js usa el mismo prefijo.
+  const claveTarjetaRapido = nombre => ('TC: ' + nombre).trim().slice(0, 60);
+  function nombresRapido(){
+    const l = data.cuentas.map(c=>c.nombre);
+    if(settings.tcActivado) data.tarjetas.forEach(x=>{ const k = claveTarjetaRapido(x.nombre); if(!l.includes(k)) l.push(k); });
+    return l.slice(0, 200);
+  }
+  // Valida y agrega un movimiento. Devuelve { ok, descartar, falta, cuenta, tarjeta }:
+  // ok = agregado ahora; descartar = dañado o ya importado; falta = nombre que no existe (se queda en espera).
+  function agregarDesdeRapido(r, movId){
+    if([data.movimientos, data.movimientosTC].some(l=>l.some(m=>m.id === movId))) return { descartar: true };
+    const tipo = r.tipo === 'Ingreso' || r.tipo === 'Egreso' ? r.tipo : '';
+    const monto = safePositiveAmount(r.monto);
+    if(!tipo || !monto) return { descartar: true };
+    const buscar = (lista, nombre, clave)=> lista.find(x=>clave(x) === nombre) || lista.find(x=>clave(x).toLowerCase() === nombre.toLowerCase());
+    const nombre = cleanText(String(r.cuenta || ''), 60);
+    if(!nombre) return { descartar: true };
+    let fecha = safeDate(r.fecha);
+    if(new Date(fecha).getTime() > Date.now() + 60000) fecha = new Date().toISOString();
+    const fechaLabel = new Date(fecha).toLocaleDateString('es-CO', {day:'2-digit', month:'short'});
+    const desc = cleanText(String(r.desc || '')), cat = cleanText(String(r.cat || ''), 60);
+    const cuenta = buscar(data.cuentas, nombre, c=>c.nombre);
+    if(cuenta){
+      const m = { id: movId, tipo, cuenta: cuenta.nombre, monto, descripcion: desc, categoria: categoriaValida(tipo, cat), groupId: null, fecha, fechaLabel };
+      data.movimientos.push(m);
+      encolarMovimientoSheet(m);
+      return { ok: true, cuenta: cuenta.nombre };
+    }
+    const tj = buscar(data.tarjetas, nombre, x=>claveTarjetaRapido(x.nombre));
+    if(!tj) return { falta: nombre };
+    const base = { id: movId, tarjeta: tj.nombre, monto, descripcion: desc, groupId: null, fecha, fechaLabel, cuotas: 1, ea: 0, manejo: false, compras: [] };
+    if(tipo === 'Egreso'){
+      const m = Object.assign(base, { tipo: 'Compra', categoria: categoriaValida('Egreso', cat), cuentaRelacionada: null });
+      data.movimientosTC.push(m);
+      encolarMovimientoTCSheet(m);
+      return { ok: true, tarjeta: tj.nombre };
+    }
+    // Pago: libera cupo en la tarjeta y sale de la cuenta, ligados como un pago hecho en Reckly.
+    const origen = cat ? buscar(data.cuentas, cat, c=>c.nombre) : null;
+    if(!origen){
+      if(cat) return { falta: cat };
+      // Sin cuenta de origen (atajos antiguos hechos a mano): solo libera el cupo.
+      const m = Object.assign(base, { tipo: 'Pago', categoria: '', cuentaRelacionada: null });
+      data.movimientosTC.push(m);
+      encolarMovimientoTCSheet(m);
+      return { ok: true, tarjeta: tj.nombre };
+    }
+    const grupo = (movId + 'g').slice(0, 40);
+    const eg = { id: (movId + 'c').slice(0, 40), tipo: 'Egreso', cuenta: origen.nombre, monto, descripcion: ('Pago tarjeta ' + tj.nombre + (desc ? ' · ' + desc : '')).slice(0, 200),
+      categoria: '', groupId: grupo, fecha, fechaLabel };
+    const pg = Object.assign(base, { tipo: 'Pago', categoria: '', cuentaRelacionada: origen.nombre, groupId: grupo });
+    data.movimientos.push(eg);
+    data.movimientosTC.push(pg);
+    encolarMovimientoSheet(eg);
+    encolarMovimientoTCSheet(pg);
+    return { ok: true, cuenta: origen.nombre, tarjeta: tj.nombre };
+  }
+  // Avisos si algo quedó por debajo de cero (se registra igual: el gasto ya ocurrió).
+  function avisosRapido(hechos){
+    const unicos = k => [...new Set(hechos.map(x=>x[k]).filter(Boolean))];
+    const avisos = [];
+    const neg = unicos('cuenta').filter(n=>saldoCuenta(n) < 0), sin = unicos('tarjeta').filter(n=>cupoDisponible(n) < 0);
+    if(neg.length) avisos.push('quedó saldo negativo en ' + neg.join(', '));
+    if(sin.length) avisos.push('se pasó del cupo de ' + sin.join(', '));
+    return avisos;
+  }
+
   let bandejaEnCurso = false;
   let bandejaUltima = 0;
   async function importarBandeja(opciones){
@@ -3201,27 +3309,13 @@ function salida_(obj) {
         // Id corto y estable (≤ 40 caracteres, el máximo que conserva sanitizeData):
         // evita importar dos veces el mismo movimiento si la confirmación falla.
         const movId = ('a' + id.replace(/-/g,'')).slice(0, 40);
-        if(data.movimientos.some(m=>m.id === movId)){ procesados.push(id); return; }
-        const tipo = r.tipo === 'Ingreso' || r.tipo === 'Egreso' ? r.tipo : '';
-        const monto = safePositiveAmount(r.monto);
-        if(!tipo || !monto){ procesados.push(id); return; } // dañado: se descarta
-        const nombre = cleanText(String(r.cuenta || ''), 60);
-        const cuenta = data.cuentas.find(c=>c.nombre === nombre) || data.cuentas.find(c=>c.nombre.toLowerCase() === nombre.toLowerCase());
-        if(!cuenta){ if(nombre) sinCuenta.add(nombre); return; } // se queda en la bandeja
-        const fecha = safeDate(r.fecha);
-        const m = {
-          id: movId, tipo, cuenta: cuenta.nombre, monto,
-          // Categoría del formulario rápido: solo se acepta si existe para ese tipo.
-          descripcion: cleanText(String(r.desc || '')), categoria: categoriaValida(tipo, cleanText(String(r.cat || ''), 60)), groupId: null,
-          fecha, fechaLabel: new Date(fecha).toLocaleDateString('es-CO', {day:'2-digit', month:'short'})
-        };
-        data.movimientos.push(m);
-        nuevos.push(m);
+        const x = agregarDesdeRapido(r, movId);
+        if(x.falta){ sinCuenta.add(x.falta); return; } // se queda en la bandeja
+        if(x.ok) nuevos.push(x);
         procesados.push(id);
       });
       if(nuevos.length){
         save();
-        nuevos.forEach(m=> encolarMovimientoSheet(m));
         render();
         programarSync();
       }
@@ -3232,10 +3326,9 @@ function salida_(obj) {
       const avisos = [];
       if(nuevos.length){
         avisos.push('⚡ ' + nuevos.length + ' movimiento(s) del atajo importados');
-        const negativas = [...new Set(nuevos.map(m=>m.cuenta))].filter(n=>saldoCuenta(n) < 0);
-        if(negativas.length) avisos.push('quedó saldo negativo en ' + negativas.join(', '));
+        avisos.push(...avisosRapido(nuevos));
       }
-      if(sinCuenta.size) avisos.push('hay movimientos del atajo para una cuenta que no existe (' + [...sinCuenta].join(', ') + '): crea o renombra la cuenta y toca 🔄');
+      if(sinCuenta.size) avisos.push('hay movimientos del atajo para una cuenta o tarjeta que no existe (' + [...sinCuenta].join(', ') + '): crea o renombra la cuenta y toca 🔄');
       if(avisos.length) showToast(avisos.join(' · '));
       if(nuevos.length) logSecurityEvent('atajo_importado', nuevos.length + ' movimiento(s)');
       return { nuevos: nuevos.length, sinCuenta: [...sinCuenta] };
@@ -3303,7 +3396,7 @@ function salida_(obj) {
   }
   async function sincronizarCuentasBandeja(forzar){
     if(!atajoConfigurado() || bloqueada) return false;
-    const nombres = data.cuentas.map(c=>c.nombre).slice(0, 200);
+    const nombres = nombresRapido(); // cuentas y, si están activas, tarjetas de crédito
     const h = hashTexto(nombres.join('\n'));
     if(!forzar && h === settings.atajoCuentasHash) return true;
     try{
@@ -3428,24 +3521,12 @@ function salida_(obj) {
       const id = String(r.id || '').toLowerCase();
       if(!RAPIDO_ID_RE.test(id)) return;
       const movId = ('r' + id.replace(/-/g, '')).slice(0, 40);
-      if(data.movimientos.some(m=>m.id === movId)) return; // ya importado
-      const tipo = r.tipo === 'Ingreso' || r.tipo === 'Egreso' ? r.tipo : '';
-      const monto = safePositiveAmount(r.monto);
-      if(!tipo || !monto) return; // dañado: se descarta
-      const nombre = cleanText(String(r.cuenta || ''), 60);
-      const cuenta = data.cuentas.find(c=>c.nombre === nombre);
-      if(!cuenta){ if(nombre) sinCuenta.add(nombre); quedan.push(r); return; }
-      let fecha = safeDate(r.fecha);
-      if(new Date(fecha).getTime() > Date.now() + 60000) fecha = new Date().toISOString();
-      const m = { id: movId, tipo, cuenta: cuenta.nombre, monto,
-        descripcion: cleanText(String(r.desc || '')), categoria: categoriaValida(tipo, cleanText(String(r.cat || ''), 60)), groupId: null,
-        fecha, fechaLabel: new Date(fecha).toLocaleDateString('es-CO', {day:'2-digit', month:'short'}) };
-      data.movimientos.push(m);
-      nuevos.push(m);
+      const x = agregarDesdeRapido(r, movId);
+      if(x.falta){ sinCuenta.add(x.falta); quedan.push(r); return; }
+      if(x.ok) nuevos.push(x);
     });
     if(nuevos.length){
       save();
-      nuevos.forEach(m=>encolarMovimientoSheet(m));
       render();
       programarSync();
       logSecurityEvent('rapido_importado', nuevos.length + ' movimiento(s)');
@@ -3457,10 +3538,9 @@ function salida_(obj) {
     const avisos = [];
     if(nuevos.length){
       avisos.push(nuevos.length === 1 ? '⚡ Movimiento del botón rápido agregado' : '⚡ ' + nuevos.length + ' movimientos del botón rápido agregados');
-      const negativas = [...new Set(nuevos.map(m=>m.cuenta))].filter(n=>saldoCuenta(n) < 0);
-      if(negativas.length) avisos.push('quedó saldo negativo en ' + negativas.join(', '));
+      avisos.push(...avisosRapido(nuevos));
     }
-    if(sinCuenta.size) avisos.push('hay movimientos del botón rápido para una cuenta que no existe (' + [...sinCuenta].join(', ') + ')');
+    if(sinCuenta.size) avisos.push('hay movimientos del botón rápido para una cuenta o tarjeta que no existe (' + [...sinCuenta].join(', ') + ')');
     if(avisos.length) showToast(avisos.join(' · '));
   }
   document.addEventListener('visibilitychange', ()=>{ if(document.visibilityState === 'visible') importarRapidoLocal(); });
@@ -6102,11 +6182,27 @@ function salida_(obj) {
     document.getElementById('btnAddMovTC').style.display = idx===2 ? 'flex' : 'none';
     if(idx===0 && chartsStale) renderGraficas();
     if(idx===3 && chartsTCStale) renderGraficasTC();
+    ajustarAltoPagina();
+  }
+  // El alto es el de la página que se ve (las de gráficas son más largas): así en Cuentas y
+  // Tarjetas no se puede bajar a una zona vacía. Mientras se desliza, se muestran completas.
+  function ajustarAltoPagina(){
+    const vp = document.getElementById('pagerViewport');
+    const pag = document.querySelectorAll('.pager-page')[currentPageIndex];
+    if(!pag) return;
+    const pantalla = window.innerHeight - (vp.getBoundingClientRect().top + window.scrollY);
+    vp.style.height = Math.ceil(Math.max(pag.offsetHeight, pantalla * 0.7)) + 'px';
   }
   (function(){
     const vp = document.getElementById('pagerViewport');
     let scrollTimeout;
+    if('ResizeObserver' in window){
+      const ro = new ResizeObserver(()=>ajustarAltoPagina());
+      document.querySelectorAll('.pager-page').forEach(x=>ro.observe(x));
+    }
+    window.addEventListener('resize', ajustarAltoPagina);
     vp.addEventListener('scroll', ()=>{
+      vp.style.height = '';
       clearTimeout(scrollTimeout);
       scrollTimeout = setTimeout(()=>{
         const idx = Math.round(vp.scrollLeft / vp.clientWidth);

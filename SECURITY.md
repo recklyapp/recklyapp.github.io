@@ -250,7 +250,7 @@ Controles:
   - `doGet` ya no revela qué es la URL.
   - `leer` informa la versión. Si el script del usuario es anterior, Reckly le avisa que lo actualice.
 - **Versión 3 del script (botones rápidos en iPhone y Android):**
-  - **Lista de cuentas compartida.** Acciones `guardarCuentas` y `cuentas`. Reckly envía solo los nombres de las cuentas, y solo cuando cambian (compara un hash). Los atajos la leen para mostrar la lista, así que nadie escribe nombres a mano. Si la lista existe, `agregar` rechaza cuentas que no están en ella y guarda el nombre exacto. Máximo 200 cuentas de 60 caracteres, en `PropertiesService`.
+  - **Lista de cuentas compartida.** Acciones `guardarCuentas` y `cuentas`. Reckly envía solo los nombres de las cuentas y, si están activas, los de las tarjetas de crédito (con el prefijo `TC: `; nunca números, cupos ni saldos), y solo cuando cambian (compara un hash). Los atajos la leen para mostrar la lista, así que nadie escribe nombres a mano. Si la lista existe, `agregar` rechaza cuentas que no están en ella y guarda el nombre exacto. Máximo 200 cuentas de 60 caracteres, en `PropertiesService`.
   - **Instalación automática en Android.** Acción `prepararImport` más `doGet?importar=<código>`. Reckly arma la configuración de HTTP Shortcuts, que incluye la URL y la clave. La bandeja la guarda en `CacheService` bajo un código aleatorio de 256 bits, y Reckly abre HTTP Shortcuts con ese enlace.
     - El código es de **un solo uso**: se borra al entregarse.
     - **Caduca en 10 minutos.**
@@ -280,9 +280,10 @@ Controles:
 - **Formulario rápido del iPhone (`rapido.html` + `rapido.js`, versión 5 de la bandeja):**
   - El atajo de iOS tiene solo dos acciones: "URL" (el enlace personal) y "Mostrar página web".
   - El enlace lleva la URL de la bandeja y su clave en el **fragmento** (`#c=<base64url(JSON)>`). El navegador nunca envía el fragmento a ningún servidor: GitHub Pages solo recibe la petición de `rapido.html`.
-  - La página no tiene dependencias externas y su CSP es propia y estricta: solo `script-src 'self'` y `connect-src` a Apps Script. No guarda nada salvo la última cuenta elegida, como comodidad.
+  - La página no tiene dependencias externas y su CSP es propia y estricta: solo `script-src 'self'` y `connect-src` a Apps Script. No guarda nada salvo la última cuenta y tarjeta elegidas y si hay tarjetas, como comodidad.
   - Valida la URL y la clave antes de usarlas. Envía `{accion:'agregar', tipo, cuenta, monto, desc, cat}` con `text/plain` y `credentials:'omit'`.
   - La categoría solo se acepta al importar si existe en la lista de Reckly para ese tipo.
+  - Tarjetas de crédito: una compra viaja como `Egreso` en `TC: tarjeta`; un pago, como `Ingreso` en `TC: tarjeta` con la cuenta de origen en `cat`. Al importar (`agregarDesdeRapido`) la tarjeta y la cuenta de origen deben existir; el pago crea los dos registros ligados por `groupId`.
   - Quien tenga el enlace (está en el atajo) puede usar la bandeja, igual que con la clave. Respuesta si se filtra: "Desactivar botones rápidos" y volver a activarlos.
 - **Decisión deliberada: sin bloqueo por intentos fallidos.** Con 192 bits, adivinar la clave es inviable. En cambio, un bloqueo global permitiría a cualquiera que conozca la URL dejar sin servicio al dueño enviando claves falsas. Esto se comprobó en las pruebas y por eso se quitó.
 - **Validación en Reckly al importar**: cada fila pasa por las mismas funciones de la app (`safePositiveAmount`, `cleanText`, `safeDate`); solo se importan movimientos de cuentas que existen; las filas dañadas se descartan; las de una cuenta inexistente quedan en la bandeja y se avisa al usuario. El id de cada movimiento importado deriva del id de la fila, así que un mismo movimiento **nunca** se importa dos veces aunque falle la confirmación.
@@ -294,9 +295,9 @@ Controles:
 #### Botón rápido de Android (sin bandeja ni apps de terceros)
 
 - `manifest.json` declara un solo acceso directo, **Registrar movimiento** → `rapido.html` (sin `#c=`). Con Reckly instalada desde Chrome, la página se abre dentro de la app y comparte su almacenamiento (mismo origen).
-- En ese modo `rapido.js` lee **solo los nombres de las cuentas** de `finanzas-data` (nunca saldos) y guarda el movimiento en la cola local `reckly-rapido-cola` (máximo 100). No usa red, ni la bandeja, ni la clave.
+- En ese modo `rapido.js` lee **solo los nombres de las cuentas y tarjetas** de `finanzas-data` (nunca saldos) y guarda el movimiento en la cola local `reckly-rapido-cola` (máximo 100). No usa red, ni la bandeja, ni la clave.
 - Reckly importa la cola al abrirse o al volver a primer plano (`importarRapidoLocal`), con la misma validación que la bandeja: tipo, monto, cuenta existente, categoría válida, fecha no futura, id único (no se duplica). Los de una cuenta que no existe quedan en la cola. Con la app bloqueada, se importa al desbloquear.
-- **Riesgo aceptado**: igual que el atajo del iPhone, el formulario rápido no pide el PIN de Reckly. Solo permite **agregar** movimientos y muestra los nombres de las cuentas; no muestra saldos ni movimientos.
+- **Riesgo aceptado**: igual que el atajo del iPhone, el formulario rápido no pide el PIN de Reckly. Solo permite **agregar** movimientos y muestra los nombres de las cuentas y tarjetas; no muestra saldos, cupos ni movimientos.
 
 ### 9.6 Intereses de cada noche (incluidos en la bandeja desde la versión 7)
 
