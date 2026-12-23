@@ -1790,9 +1790,9 @@
     if(s.includes('failed to fetch') || s.includes('networkerror') || s.includes('load failed')) return 'No se pudo conectar a internet en este momento para hablar con Google. Revisa tu conexión e intenta de nuevo.';
     return 'Google devolvió un error que no reconozco automáticamente. Copia el detalle técnico de abajo y compártemelo para revisarlo juntos.';
   }
-  function showError(raw, title){
+  function showError(raw, title, explicacion){
     document.getElementById('errorTitle').textContent = title || 'No se pudo conectar';
-    document.getElementById('errorFriendly').textContent = friendlyError(raw);
+    document.getElementById('errorFriendly').textContent = explicacion || friendlyError(raw);
     document.getElementById('errorTech').textContent = (raw && raw.toString) ? raw.toString() : JSON.stringify(raw);
     toggleOverlay('errorOverlay', true);
   }
@@ -2377,7 +2377,7 @@
       const revocado = !!(r && r.successful);
       logSecurityEvent('logout', revocado ? 'Acceso a Google Drive revocado por el usuario' : 'Sesión borrada del teléfono; Google no confirmó la revocación');
       if(revocado) showToast('Acceso revocado. Tu hoja de Sheets y tus datos locales siguen intactos.');
-      else showError('La sesión se borró de este teléfono, pero Google no confirmó que se quitara el permiso. Para quitarlo del todo entra a myaccount.google.com/permissions y elimina Reckly.', 'Sesión cerrada');
+      else showError('Google no confirmó la revocación (sesión vencida o sin internet).', 'Sesión cerrada', 'La sesión se borró de este teléfono, pero Google no confirmó que se quitara el permiso. Para quitarlo del todo entra a myaccount.google.com/permissions y elimina Reckly.');
     };
     if(cached && cached.access_token && typeof google !== 'undefined' && google.accounts && google.accounts.oauth2){
       try{
