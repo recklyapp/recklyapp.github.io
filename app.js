@@ -2037,10 +2037,15 @@
 
 
   // ---------- Ajustes ----------
+  // En rojo cuando la bandeja necesita algo del usuario (actualizarla o autorizarla).
+  function pintarPillAtajo(){
+    const pill = document.getElementById('atajoSettingsEstado');
+    const vieja = bandejaVersionVista > 0 && bandejaVersionVista < BANDEJA_VERSION;
+    pill.textContent = !atajoConfigurado() ? 'Configurar' : settings.bandejaPorAutorizar ? 'Falta autorizar' : vieja ? 'Actualizar' : 'Activo';
+    pill.classList.toggle('urgente', atajoConfigurado() && (settings.bandejaPorAutorizar === true || vieja));
+  }
   document.getElementById('btnSettings').onclick = ()=>{
-    document.getElementById('atajoSettingsEstado').textContent = !atajoConfigurado() ? 'Configurar'
-      : settings.bandejaPorAutorizar ? 'Falta autorizar'
-      : (bandejaVersionVista && bandejaVersionVista < BANDEJA_VERSION ? 'Actualizar' : 'Activo');
+    pintarPillAtajo();
     document.getElementById('bloqueoSettingsEstado').textContent = leerLock() ? 'Activo' : 'Desactivado';
     renderReporteAjustes();
     renderTemaAjustes();
@@ -3728,6 +3733,7 @@ function salida_(obj) {
     const j = await bandejaResponde(4); // Google tarda unos segundos en aplicar la autorización
     if(!j) return false;
     bandejaVersionVista = Number(j.version) || 1;
+    pintarPillAtajo();
     leerEstadoNocturno(j);
     if(settings.bandejaPorAutorizar){ settings.bandejaPorAutorizar = false; saveSettingsLS(); }
     sincronizarCuentasBandeja(true).then(()=>sincronizarRendBandeja(true)).then(()=>sincronizarAvisos(true)).catch(falloAvisos);
@@ -3867,6 +3873,7 @@ function salida_(obj) {
     try{
       const j = await llamarBandeja({accion:'leer'});
       bandejaVersionVista = Number(j.version) || 1;
+    pintarPillAtajo();
       if(bandejaVersionVista < BANDEJA_VERSION && !avisoVersionBandeja){
         avisoVersionBandeja = true;
         setTimeout(()=>showToast('⚡ Tu bandeja tiene una mejora: entra a Ajustes › ⚡ Botones rápidos y toca "Actualizar mi bandeja"'), 2600);
@@ -6949,7 +6956,7 @@ function salida_(obj) {
   function marcarVersionPendiente(build){
     versionPendiente = build;
     const pill = document.getElementById('actualizacionPill');
-    if(pill){ pill.textContent = 'Nueva versión'; pill.classList.add('nueva'); }
+    if(pill){ pill.textContent = 'Actualizar'; pill.classList.add('urgente'); }
     const aviso = document.getElementById('avisoActualizacion');
     if(aviso) aviso.style.display = 'block';
   }

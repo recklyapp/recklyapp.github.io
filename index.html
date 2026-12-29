@@ -34,7 +34,7 @@
 <meta http-equiv="Permissions-Policy" content="camera=(), microphone=(), geolocation=(), payment=(), usb=()">
 
 <!-- Tema (claro / oscuro / automático): se aplica antes de pintar para que no haya parpadeo. -->
-<script src="tema.js?v=2026-12-28-62"></script>
+<script src="tema.js?v=2026-12-28-63"></script>
 <script src="https://accounts.google.com/gsi/client" async defer referrerpolicy="strict-origin-when-cross-origin"></script>
 <!-- Chart.js 4.5.1 servido desde este repositorio + Subresource Integrity (mismo hash publicado por cdnjs). -->
 <script src="vendor/chart.umd.min.js" integrity="sha512-WoViKhKD4qI2WruSZqv9+kvM4WfFhUMQCLN4QlDTt5aU56fLQy2gYoxWIqlEnXqJy/+Ac5q/hk1oWfqnMDhwMA=="></script>
@@ -382,8 +382,7 @@
   .lugar b{color:var(--ink);}
   .lugar > span{font-size:10.5px; font-weight:700; color:var(--mint-deep); background:var(--mint-soft); border-radius:999px; padding:2px 7px; margin-left:4px;}
   .lugar p{margin:4px 0 0; color:var(--ink-soft); line-height:1.5; font-size:12.5px;}
-  .atajo-pill.nueva{background:var(--solid); color:#fff;}
-  .atajo-pill{font-size:11px; font-weight:700; padding:4px 9px; border-radius:999px; background:var(--mint-soft); color:var(--mint-deep); flex-shrink:0;}
+  .atajo-pill{margin-left:10px; font-size:11px; font-weight:700; padding:4px 9px; border-radius:999px; background:var(--mint-soft); color:var(--mint-deep); flex-shrink:0;}
   .atajo-estado{font-size:12.5px; font-weight:600; padding:10px 12px; border-radius:11px; background:var(--card); border:1px solid var(--line); color:var(--ink-soft); margin-bottom:10px; line-height:1.45;}
   .atajo-estado.on{background:var(--mint-soft); border-color:var(--mint-deep); color:var(--mint-ink);}
   .atajo-nota{font-size:12px; color:var(--ink-soft); line-height:1.5; margin-bottom:16px;}
@@ -401,6 +400,7 @@
   .plat-tab{flex:1; border:none; background:transparent; padding:10px; border-radius:9px; font-size:13.5px; font-weight:700; color:var(--ink-soft); cursor:pointer;}
   .plat-tab.active{background:var(--card); color:var(--ink); box-shadow:0 1px 3px rgba(21,34,56,.12);}
   a.btn{text-decoration:none;}
+  .atajo-pill.urgente, html[data-tema="oscuro"] .atajo-pill.urgente{background:#d92d20; color:#fff;}
   .atajo-pill.pendiente{background:#fdecec; color:#b42318;}
   .reporte-txt{font-size:13px; color:var(--ink-soft); line-height:1.45; margin:0 0 14px;}
   .reporte-pendiente{border:1px solid #f5c2c0; background:#fff6f5; border-radius:12px; padding:12px; margin-bottom:10px; font-size:13px; color:var(--ink);}
@@ -713,7 +713,7 @@
     <a class="guide-link" href="privacidad.html" target="_blank" rel="noopener" style="text-decoration:none;">🔏 Política de privacidad <span>›</span></a>
     <button class="guide-link" id="btnDisconnectGoogle" style="color:var(--down);">🔌 Desconectar Google Drive <span>›</span></button>
 
-    <div id="appBuild" data-build="2026-12-28-62" style="font-size:11px; color:var(--ink-soft); margin:14px 0 10px;">Reckly · build 2026-12-28-62</div>
+    <div id="appBuild" data-build="2026-12-28-63" style="font-size:11px; color:var(--ink-soft); margin:14px 0 10px;">Reckly · build 2026-12-28-63</div>
     <div class="sheet-actions">
       <button class="btn primary" id="cancelSettings">Cerrar</button>
     </div>
@@ -1499,8 +1499,8 @@
 
 <!-- "?v=" con la versión: cuando hay una versión nueva, el navegador descarga el app.js nuevo
      en lugar de usar el guardado en caché. Debe coincidir con data-build de #appBuild. -->
-<script src="reporte.js?v=2026-12-28-62"></script>
-<script src="avisos.js?v=2026-12-28-62"></script>
-<script src="app.js?v=2026-12-28-62"></script>
+<script src="reporte.js?v=2026-12-28-63"></script>
+<script src="avisos.js?v=2026-12-28-63"></script>
+<script src="app.js?v=2026-12-28-63"></script>
 </body>
 </html>
