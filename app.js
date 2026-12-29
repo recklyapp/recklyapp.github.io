@@ -2430,7 +2430,7 @@
       nosoporta: ios ? 'En iPhone, las notificaciones solo funcionan si abres Reckly desde su ícono en la pantalla de inicio (iOS 16.4 o posterior). En Safari: Compartir › Agregar a inicio.'
         : 'Este navegador no admite notificaciones. Abre Reckly con Chrome o con la app de Reckly para Android.',
       bloqueado: ios ? 'Las notificaciones de Reckly están apagadas en tu iPhone. Para encenderlas:\n1. Abre Ajustes del iPhone › Notificaciones.\n2. Busca Reckly en la lista de apps y tócala.\n3. Enciende «Permitir notificaciones».\n4. Cierra Reckly y vuelve a abrirla.'
-        : puedeAbrirAjustes() ? 'Las notificaciones de Reckly están apagadas en tu teléfono. Toca el botón, enciéndelas y vuelve aquí.'
+        : puedeAbrirAjustes() ? 'Las notificaciones de Reckly están apagadas en tu teléfono. Toca el botón y enciéndelas. Después cierra Reckly por completo y vuelve a abrirla.'
         : enAppAndroid() ? 'Las notificaciones de Reckly están apagadas. Para encenderlas:\n1. Sal al inicio y mantén presionado el ícono de Reckly.\n2. Toca «Site Settings» (ajustes del sitio).\n3. Entra a Notificaciones y permítelas.\n4. Vuelve a abrir Reckly.'
         : 'Las notificaciones de Reckly están apagadas. Toca el ícono a la izquierda de la dirección (arriba) › Permisos › Notificaciones, permítelas y recarga.',
       permiso: 'Reckly te avisará aunque esté cerrada. Toca el botón y elige «Permitir».',
@@ -2462,8 +2462,10 @@
   // Android: la app de Reckly abre su pantalla de notificaciones. iPhone no permite que una app web
   // abra los Ajustes, así que allí se muestran los pasos.
   function puedeAbrirAjustes(){ return plataformaDetectada() === 'android' && versionAppAndroid() >= APK_AJUSTES; }
+  let fueAAjustes = false;
   function abrirAjustesTelefono(){
     const a = leerAvisos(); a.pendiente = true; guardarAvisos(a);
+    fueAAjustes = true;
     location.href = enlaceAgregar('avisos');
   }
   function pintarPillAvisos(est){
@@ -2479,11 +2481,12 @@
   }
   // Se llama siempre dentro de un toque (iPhone lo exige). Devuelve true si quedó el permiso.
   // La bandeja puede activarse después: los avisos se le envían solos en cuanto responda.
-  async function activarAvisos(){
+  async function activarAvisos(alResponder){
     const btn = document.getElementById('btnAvisosAccion'), caja = document.getElementById('avisosEstado');
     btn.disabled = true;
     try{
       const permiso = await Notification.requestPermission();
+      if(alResponder) alResponder();
       if(permiso !== 'granted'){ renderAvisos(); if(permiso === 'default') showToast('Para avisarte, Reckly necesita que toques "Permitir"'); return false; }
       caja.textContent = 'Activando… puede tardar unos segundos.';
       const a = await asegurarLlaveAvisos();
@@ -2528,9 +2531,8 @@
   document.getElementById('btnPermisoSi').onclick = async e=>{
     const btn = e.currentTarget;
     btn.disabled = true;
-    const bien = await activarAvisos();
-    btn.disabled = false;
-    permisoVisto();
+    // La pantalla se cierra apenas responde; la conexión con el servicio de avisos sigue detrás.
+    const bien = await activarAvisos(()=>{ btn.disabled = false; permisoVisto(); });
     if(!bien) return;
     const est = estadoAvisos();
     if(est === 'autorizar' || est === 'actualizar') abrirAvisos(); // falta un toque en la bandeja
@@ -2538,11 +2540,15 @@
   };
   document.getElementById('btnPermisoNo').onclick = ()=>{ permisoVisto(); showToast('Puedes activarlas cuando quieras en Ajustes › Notificaciones'); };
   // Al volver de los ajustes del teléfono: si ya están permitidas, se terminan de activar solas.
+  // Android le informa el cambio a Reckly al abrirla de nuevo, así que también se revisa al arrancar.
+  function retomarAvisos(){ if(avisosSoportados() && leerAvisos().pendiente && Notification.permission === 'granted') activarAvisos(); }
   document.addEventListener('visibilitychange', ()=>{
     if(document.visibilityState !== 'visible' || !avisosSoportados()) return;
     setTimeout(()=>{
-      const a = leerAvisos();
-      if(a.pendiente && Notification.permission === 'granted') activarAvisos();
+      const volvio = fueAAjustes;
+      fueAAjustes = false;
+      if(volvio && Notification.permission === 'denied') showToast('Si ya las encendiste, cierra Reckly por completo y vuelve a abrirla para terminar');
+      if(leerAvisos().pendiente && Notification.permission === 'granted') retomarAvisos();
       else { pintarPillAvisos(); if(document.getElementById('overlayAvisos').classList.contains('show')) renderAvisos(); else actualizarNotaPago(); }
     }, 300);
   });
@@ -7044,6 +7050,6 @@ function salida_(obj) {
   // Y los del botón rápido de Android (cola en este mismo teléfono).
   setTimeout(importarRapidoLocal, 120);
   setTimeout(()=>cuandoDesbloqueada('inicio', retomarInicio), 400);
-  setTimeout(()=>cuandoDesbloqueada('permiso', ()=>pedirPermisoInicial()), 700);
+  setTimeout(()=>cuandoDesbloqueada('permiso', ()=>{ pedirPermisoInicial(); retomarAvisos(); }), 700);
   setTimeout(()=>cuandoDesbloqueada('reporte', ()=>revisarReporte()), 900);
 })();
