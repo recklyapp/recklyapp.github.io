@@ -322,6 +322,20 @@ Controles:
 - **Desactivar los botones rápidos** llama a `desactivar` (v10), que borra el estado y el activador. Después Reckly olvida la URL y las claves.
 - **Cambiar los saldos exige la clave de la app** (v10). Antes bastaba la del atajo para hacer que la bandeja escribiera saldos falsos en **Saldos**.
 
+### 9.7 Notificaciones (build 2026-12-28-60, bandeja v12)
+
+Avisos opcionales: un recordatorio cada noche, el día del reporte y la fecha límite de pago de las tarjetas. Apagados por defecto. Código: `avisos.js` (teléfono y parte de la bandeja) y `sw.js`.
+
+- **Sin servidor propio.** Cada teléfono crea su par de llaves VAPID (P-256), se suscribe con `PushManager` y entrega la suscripción a la bandeja del propio usuario, que envía los avisos con Web Push (RFC 8030, 8291 y 8292).
+- **Texto cifrado en el teléfono** (`aes128gcm`, WebCrypto) antes de subirlo. La bandeja guarda bloques que no puede abrir, y Google, Apple, Mozilla o Microsoft tampoco: la clave para leerlos está solo en el navegador. Ven la hora y el tamaño del envío. El único dato del usuario en el texto son los nombres de sus tarjetas; nunca saldos ni montos.
+- **Qué guarda la bandeja por teléfono** (`aviso_<id>`): dirección de la suscripción, llaves VAPID, zona horaria, hora del recordatorio, día del reporte, días de pago y textos cifrados. Máximo 6 teléfonos. Se borra al desactivar los avisos, al desactivar los botones rápidos y cuando el servicio responde 404 o 410.
+- **La llave VAPID privada** solo sirve para firmar envíos a esa suscripción. Está en la bandeja y en `localStorage` (`reckly-avisos`), y no entra en las copias de seguridad.
+- **Permiso nuevo `script.external_request`**: es amplio (cualquier URL), así que el código lo limita con una lista cerrada de hosts en HTTPS (`fcm.googleapis.com`, `jmt17.google.com`, `*.push.apple.com`, `updates.push.services.mozilla.com`, `*.notify.windows.com`), validada al guardar y otra vez al enviar. Así la bandeja no sirve para atacar otros sitios (SSRF).
+- **Mínimo privilegio:** `guardarAviso`, `quitarAviso` y `probarAviso` exigen la clave de la app. La del atajo no puede usarlas.
+- **Firma ES256 propia:** Apps Script no ofrece ECDSA. Se implementa con aritmética de Montgomery y `k` determinista (RFC 6979), sin depender de un generador aleatorio. Comprobada con el vector oficial del RFC y con OpenSSL. No es de tiempo constante; se acepta porque firma en la cuenta del usuario, nadie más puede medirla con precisión y la llave solo protege sus propios avisos. La credencial vence a las 12 horas y no lleva correo: identifica a `https://recklyapp.github.io/`.
+- **Sin spam por diseño:** como máximo un recordatorio por noche y uno de cada tipo en la mañana. La bandeja anota la fecha antes de enviar, y no envía el recordatorio fuera de la franja de 7 a 10 p. m.
+- **`sw.js` no intercepta la red** (no tiene `fetch` ni caché): solo muestra avisos y abre Reckly. El tipo de aviso se valida contra una lista, y tocarlo solo abre una pantalla; no registra nada. Con el bloqueo activo, espera al desbloqueo.
+
 ## 10. Logging y monitoreo
 
 - La app **no envía telemetría, analítica ni logs a ningún servidor externo**. Todo registro ocurre únicamente en la consola del navegador del propio usuario (visible solo para él, con las herramientas de desarrollador).

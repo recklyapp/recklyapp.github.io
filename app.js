@@ -486,7 +486,7 @@
   document.getElementById('lockPin').addEventListener('keydown', ev=>{ if(ev.key === 'Enter'){ ev.preventDefault(); intentarPin(); } });
   document.getElementById('lockBio').onclick = ()=>desbloquearConBiometria();
   document.getElementById('btnLockNow').onclick = ()=>{ bloquear(); };
-  document.getElementById('lockOlvide').onclick = ()=>{
+  document.getElementById('lockOlvide').onclick = async ()=>{
     if(!confirm('Si olvidaste el PIN, la única salida es BORRAR todos los datos de Reckly en este dispositivo (cuentas, movimientos, tarjetas y ajustes).\n\nDespués podrás restaurar una copia de seguridad. Tu hoja de Google no se toca.\n\n¿Continuar?')) return;
     const t = prompt('Para confirmar, escribe BORRAR');
     if(t !== 'BORRAR'){ document.getElementById('lockMsg').textContent = 'No se borró nada.'; return; }
@@ -497,6 +497,7 @@
       sessionStorage.clear();
     }catch(e){}
     logSecurityEvent('lock_reset', 'Datos locales borrados por PIN olvidado');
+    try{ await Promise.race([desuscribirAvisos(), espera(1500)]); }catch(e){}
     location.reload();
   };
 
@@ -639,6 +640,8 @@
       return Number.isFinite(v) && v > 0 && v <= MAX_AMOUNT ? [[String(x[0]), v]] : [];
     });
   }
+  // Día del mes de la fecha límite de pago (31 = último día; 0 = sin fecha).
+  function sanitizeDiaMes(x){ const d = Math.round(Number(x)); return d >= 1 && d <= 31 ? d : 0; }
   // Cuota de manejo de una tarjeta: {monto, dia (1-31; 31 = último día), solo (solo en meses
   // con compras), desde (último día ya revisado, AAAA-MM-DD)}.
   function sanitizeManejo(x){
@@ -769,7 +772,7 @@
     const tarjetas = Array.isArray(raw.tarjetas) ? raw.tarjetas.slice(0,MAX_RECORDS).flatMap(t=>{
       const nombre = safeKey(t && t.nombre);
       if(!nombre) return [];
-      return [{id:cleanText(t.id,40) || uid(), nombre, cupoInicial:safeAmount(t.cupoInicial === undefined ? t.cupoActual : t.cupoInicial), incluirTotal:!!t.incluirTotal, emoji:safeEmoji(t.emoji), color:safeColor(t.color), oculto:!!t.oculto, manejo:sanitizeManejo(t.manejo)}];
+      return [{id:cleanText(t.id,40) || uid(), nombre, cupoInicial:safeAmount(t.cupoInicial === undefined ? t.cupoActual : t.cupoInicial), incluirTotal:!!t.incluirTotal, emoji:safeEmoji(t.emoji), color:safeColor(t.color), oculto:!!t.oculto, manejo:sanitizeManejo(t.manejo), pagoDia:sanitizeDiaMes(t.pagoDia)}];
     }) : [];
     const movimientosTC = Array.isArray(raw.movimientosTC) ? raw.movimientosTC.slice(0,MAX_RECORDS).flatMap(m=>{
       const tarjeta = safeKey(m && m.tarjeta), monto = safePositiveAmount(m && m.monto);
@@ -1643,6 +1646,21 @@
   let suprimirClickReorden = false; // true justo después de soltar una cuenta arrastrada
   // Cada saldo se oculta por separado: el ojo del total solo oculta el total, y el ojo de
   // cada cuenta o tarjeta solo oculta esa cuenta o tarjeta. Los movimientos siempre se ven.
+  // Próxima fecha límite de pago de una tarjeta: {k: AAAA-MM-DD, faltan: días} o null.
+  function proximoPago(dia){
+    if(!dia || !window.RecklyAvisos) return null;
+    let k = dayKey(new Date());
+    for(let i = 0; i <= 31; i++, k = sumarDias(k, 1)) if(window.RecklyAvisos.tocaAviso(dia, k)) return { k, faltan: i };
+    return null;
+  }
+  // Renglón "Pagar hasta" de la tarjeta. Se resalta desde 3 días antes, solo si hay compras por pagar.
+  function lineaPago(t){
+    const p = proximoPago(t.pagoDia);
+    if(!p) return '';
+    const cerca = p.faltan <= 3 && cupoUtilizadoTarjeta(t.nombre) > 0;
+    const cuando = p.faltan === 0 ? 'hoy' : p.faltan === 1 ? 'mañana' : 'el ' + fechaCorta(p.k);
+    return `<div class="tc-pago${cerca ? ' cerca' : ''}">Pagar hasta ${escapeHtml(cuando)}</div>`;
+  }
   function renderTarjetas(){
     const totalTC = data.tarjetas.filter(t=>t.incluirTotal).reduce((a,t)=>a+cupoDisponible(t.nombre),0);
     document.getElementById('totalTC').textContent = settings.ocultarTC ? '•••••••' : fmt(totalTC);
@@ -1673,7 +1691,7 @@
           <button class="cuenta-eye" data-id="${escapeHtml(t.id)}" aria-label="${oculto?'Mostrar saldo':'Ocultar saldo'}">${oculto?ICONO_OJO_OFF:ICONO_OJO}</button>
         </div>
         <div class="nombre">${escapeHtml(t.nombre)}</div>
-        <div class="saldo num" style="color:${cupo<0?'var(--down)':'var(--ink)'}">${oculto?'••••':fmt(cupo)}</div>
+        <div class="saldo num" style="color:${cupo<0?'var(--down)':'var(--ink)'}">${oculto?'••••':fmt(cupo)}</div>${lineaPago(t)}
       `;
       el.onclick = ()=>{ if(!suprimirClickReorden) openEditTarjeta(t.id); };
       el.querySelector('.cuenta-eye').onclick = (ev)=>{
@@ -2026,6 +2044,7 @@
     document.getElementById('bloqueoSettingsEstado').textContent = leerLock() ? 'Activo' : 'Desactivado';
     renderReporteAjustes();
     renderTemaAjustes();
+    pintarPillAvisos();
     toggleOverlay('overlaySettings', true);
   };
   document.getElementById('cancelSettings').onclick = ()=>toggleOverlay('overlaySettings', false);
@@ -2213,6 +2232,7 @@
     settings.reporteVisto = settings.reporteDia ? corteReciente(settings.reporteDia) : '';
     saveSettingsLS();
     renderReporteAjustes();
+    programarAvisos();
   };
   // ---------- Tema: claro, oscuro o automático (sigue al celular) ----------
   function renderTemaAjustes(){
@@ -2259,6 +2279,7 @@
       settings.reporteVisto = settings.reporteDia ? corteReciente(settings.reporteDia) : '';
       saveSettingsLS();
       renderReporteAjustes();
+      programarAvisos();
     };
   });
   document.getElementById('btnReportePendiente').onclick = ()=>{
@@ -2281,6 +2302,264 @@
   document.addEventListener('visibilitychange', ()=>{
     if(document.visibilityState === 'visible') cuandoDesbloqueada('reporte', ()=>revisarReporte());
   });
+  // ---------- Notificaciones ----------
+  // Un recordatorio cada noche, el día del reporte y la fecha límite de pago de las tarjetas.
+  // Los envía la bandeja del usuario (avisos.js explica cómo). La configuración es de este
+  // teléfono: va en su propia clave y no se incluye en las copias de seguridad.
+  const AVISOS_KEY = 'reckly-avisos';
+  const AVISOS_BANDEJA = 12; // versión de la bandeja que sabe enviarlas
+  const HORAS_AVISO = [19, 20, 21];
+  let avisosInfo = null;     // último envío según la bandeja: {c: respuesta, f: fecha, x: error}
+  let avisosEnCurso = null, avisosTimer = null;
+  function leerAvisos(){
+    let a = null;
+    try{ a = readJson(localStorage.getItem(AVISOS_KEY)); }catch(e){}
+    if(!a || typeof a !== 'object') a = {};
+    const bien = (v, re) => typeof v === 'string' && re.test(v) ? v : '';
+    return { on: a.on === true, id: bien(a.id, /^[a-f0-9]{32}$/), d: bien(a.d, /^[A-Za-z0-9_-]{43}$/), k: bien(a.k, /^[A-Za-z0-9_-]{87}$/),
+      diario: a.diario !== false, hora: HORAS_AVISO.includes(a.hora) ? a.hora : 20, reporte: a.reporte !== false, pagos: a.pagos !== false,
+      hash: bien(a.hash, /^[a-z0-9]{1,16}$/) };
+  }
+  function guardarAvisos(a){ try{ localStorage.setItem(AVISOS_KEY, JSON.stringify(a)); }catch(e){} }
+  function avisosSoportados(){
+    return !!(window.RecklyAvisos && window.isSecureContext && 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window && crypto.subtle);
+  }
+  function estadoAvisos(){
+    if(!avisosSoportados()) return 'nosoporta';
+    if(Notification.permission === 'denied') return 'bloqueado';
+    if(!atajoConfigurado()) return 'bandeja';
+    if(settings.bandejaPorAutorizar) return 'autorizar';
+    if(bandejaVersionVista && bandejaVersionVista < AVISOS_BANDEJA) return 'actualizar';
+    return leerAvisos().on && Notification.permission === 'granted' ? 'activo' : 'apagado';
+  }
+  // Tarjetas con fecha límite, agrupadas por día (una sola notificación por día).
+  function pagosPorDia(){
+    if(!settings.tcActivado) return [];
+    const dias = new Map();
+    data.tarjetas.forEach(t=>{ if(t.pagoDia){ if(!dias.has(t.pagoDia)) dias.set(t.pagoDia, []); dias.get(t.pagoDia).push(t.nombre); } });
+    return [...dias].sort((x, y)=>x[0] - y[0]).slice(0, 15).map(([d, nombres])=>({ d, nombres }));
+  }
+  const textoDiaMes = d => d === 31 ? 'último día del mes' : 'día ' + d;
+  function planAvisos(a){
+    return { tz: zonaHoraria(), h: a.diario ? a.hora : 0,
+      r: a.reporte && settings.reporteDia ? { d: settings.reporteDia, q: frecReporte() === 'quincenal' ? 1 : 0 } : null,
+      t: a.pagos ? pagosPorDia() : [] };
+  }
+  // El navegador entrega a cada teléfono una dirección y unas llaves para cifrarle los avisos.
+  async function registroAvisos(){
+    const reg = await navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' });
+    if(reg.active) return reg;
+    return Promise.race([navigator.serviceWorker.ready, espera(15000).then(()=>{ throw new Error('El navegador no terminó de preparar las notificaciones'); })]);
+  }
+  async function asegurarLlaveAvisos(){
+    const a = leerAvisos();
+    if(!a.id) a.id = Array.from(aleatorio(16), b=>b.toString(16).padStart(2, '0')).join('');
+    if(!a.d || !a.k) Object.assign(a, await window.RecklyAvisos.crearLlave());
+    guardarAvisos(a);
+    return a;
+  }
+  async function suscripcionAvisos(renovar){
+    const a = await asegurarLlaveAvisos();
+    const reg = await registroAvisos();
+    let sub = await reg.pushManager.getSubscription();
+    const llave = sub && sub.options && sub.options.applicationServerKey;
+    if(sub && (renovar || (llave && window.RecklyAvisos.aB64(llave) !== a.k))){ await sub.unsubscribe(); sub = null; }
+    if(!sub) sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: window.RecklyAvisos.deB64(a.k) });
+    const j = sub.toJSON();
+    if(!j.endpoint || !j.keys || !j.keys.p256dh || !j.keys.auth) throw new Error('El navegador no entregó una suscripción válida');
+    return { e: j.endpoint, p: j.keys.p256dh, s: j.keys.auth };
+  }
+  // Envía a la bandeja los horarios y los textos ya cifrados. Solo si algo cambió.
+  function sincronizarAvisos(forzar, enBandeja){
+    if(avisosEnCurso) return avisosEnCurso.then(()=>sincronizarAvisos(forzar, enBandeja), ()=>sincronizarAvisos(forzar, enBandeja));
+    avisosEnCurso = enviarAvisosBandeja(forzar, enBandeja).finally(()=>{ avisosEnCurso = null; });
+    return avisosEnCurso;
+  }
+  async function enviarAvisosBandeja(forzar, enBandeja){
+    const a = leerAvisos();
+    if(!a.on || !avisosSoportados() || Notification.permission !== 'granted' || !atajoConfigurado() || bandejaVersionVista < AVISOS_BANDEJA) return false;
+    let renovar = false;
+    if(Array.isArray(enBandeja)){
+      const yo = enBandeja.find(x=>x && x.id === a.id);
+      avisosInfo = yo ? { c: Number(yo.c) || 0, f: String(yo.f || ''), x: cleanText(String(yo.x || ''), 160) } : null;
+      // Ya estaba guardado y la bandeja lo quitó: la suscripción venció. Se pide una nueva.
+      if(!yo && a.hash){ renovar = true; forzar = true; }
+    }
+    const sub = await suscripcionAvisos(renovar);
+    const plan = planAvisos(a);
+    const h = hashTexto(JSON.stringify([plan, sub.e, a.k]));
+    if(!forzar && h === a.hash) return true;
+    const cifrar = o => window.RecklyAvisos.cifrar(o, sub.p, sub.s);
+    const cuerpo = { accion: 'guardarAviso', id: a.id, e: sub.e, d: a.d, k: a.k, tz: plan.tz, h: plan.h,
+      n: await cifrar({ k: 'diario', t: '¿Qué gastaste hoy?', c: 'Tómate un momento para registrar tus movimientos del día.' }),
+      z: await cifrar({ k: 'prueba', t: 'Así se verán tus avisos', c: 'Las notificaciones de Reckly están listas en este teléfono.' }), r: null, t: [] };
+    if(plan.r) cuerpo.r = { d: plan.r.d, q: plan.r.q, b: await cifrar({ k: 'reporte', t: 'Tu reporte está listo', c: 'Abre Reckly y descarga tu reporte ' + (plan.r.q ? 'quincenal' : 'mensual') + ' en PDF.' }) };
+    for(const x of plan.t) cuerpo.t.push({ d: x.d, b: await cifrar({ k: 'pago', t: x.nombres.length > 1 ? 'Paga hoy tus tarjetas' : 'Paga hoy tu tarjeta', c: 'Hoy es la fecha límite de pago de ' + cleanText(x.nombres.join(', '), 160) + '. Si ya pagaste, ignora este aviso.' }) });
+    await llamarBandeja(cuerpo);
+    const b = leerAvisos(); b.hash = h; guardarAvisos(b);
+    return true;
+  }
+  // Tras cambiar una tarjeta, el reporte o las opciones: se actualiza la bandeja sin molestar.
+  function programarAvisos(){
+    clearTimeout(avisosTimer);
+    if(!leerAvisos().on) return;
+    avisosTimer = setTimeout(()=>sincronizarAvisos(false).catch(falloAvisos), 1200);
+  }
+  function falloAvisos(e){
+    logSecurityEvent('avisos_error', errorTexto(e));
+    if(e && (e.name === 'NotAllowedError' || e.name === 'InvalidStateError')){
+      // iPhone puede exigir un toque para volver a suscribirse.
+      const a = leerAvisos(); a.on = false; a.hash = ''; guardarAvisos(a);
+      showToast('🔔 Las notificaciones se apagaron. Actívalas otra vez en Ajustes');
+    }
+    if(document.getElementById('overlayAvisos').classList.contains('show')) renderAvisos();
+  }
+  function textoUltimoAviso(){
+    if(!avisosInfo || !avisosInfo.f) return '';
+    const f = new Date(avisosInfo.f);
+    if(Number.isNaN(f.getTime())) return '';
+    const cuando = f.toLocaleString('es-CO', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
+    return avisosInfo.c >= 200 && avisosInfo.c < 300 ? 'Último envío: ' + cuando + '.'
+      : '⚠️ El último envío (' + cuando + ') falló' + (avisosInfo.x ? ': ' + avisosInfo.x : (avisosInfo.c ? ' con el código ' + avisosInfo.c : '')) + '.';
+  }
+  function renderAvisos(){
+    const est = estadoAvisos(), a = leerAvisos(), ios = plataformaDetectada() === 'ios';
+    const caja = document.getElementById('avisosEstado'), btn = document.getElementById('btnAvisosAccion');
+    const textos = {
+      nosoporta: ios ? 'En iPhone, las notificaciones solo funcionan si abres Reckly desde su ícono en la pantalla de inicio (iOS 16.4 o posterior). En Safari: Compartir › Agregar a inicio.'
+        : 'Este navegador no admite notificaciones. Abre Reckly con Chrome o con la app de Reckly para Android.',
+      bloqueado: ios ? 'Las notificaciones de Reckly están bloqueadas. Actívalas en Ajustes del iPhone › Notificaciones › Reckly y vuelve aquí.'
+        : 'Las notificaciones de Reckly están bloqueadas. En los ajustes de tu teléfono, permite las notificaciones de Reckly y del navegador (Chrome), y vuelve aquí.',
+      bandeja: 'Tu bandeja de Google es la que envía los avisos, aunque Reckly esté cerrada. Actívala primero.',
+      autorizar: 'Falta autorizar tu bandeja en Google. Es un solo toque.',
+      actualizar: 'Tu bandeja necesita una mejora para enviar avisos. Google te pedirá aprobar un permiso nuevo: conectarse al servicio de notificaciones.',
+      apagado: 'Reckly te avisará aunque esté cerrada. Tú eliges cuáles avisos recibes.',
+      activo: ['✅ Activas en este teléfono.', textoUltimoAviso()].filter(Boolean).join('\n')
+    };
+    caja.textContent = textos[est];
+    caja.style.whiteSpace = 'pre-line';
+    caja.className = 'atajo-estado' + (est === 'activo' ? ' on' : '');
+    const accion = { bandeja: '⚡ Activar mi bandeja', autorizar: '🔑 Autorizar mi bandeja', actualizar: '🔄 Actualizar mi bandeja', apagado: '🔔 Activar notificaciones' }[est];
+    btn.style.display = accion ? 'flex' : 'none';
+    btn.textContent = accion || '';
+    btn.disabled = false;
+    document.getElementById('avisosOpciones').style.display = est === 'activo' ? 'block' : 'none';
+    setSwitch('swAvisoDiario', a.diario); setSwitch('swAvisoReporte', a.reporte); setSwitch('swAvisoPagos', a.pagos);
+    document.getElementById('avisoHoraField').style.display = a.diario ? 'block' : 'none';
+    document.querySelectorAll('#avisoHoraSeg button').forEach(b=>b.classList.toggle('sel', Number(b.dataset.hora) === a.hora));
+    const dq = diasDeCorte(settings.reporteDia);
+    document.getElementById('avisoReporteTxt').textContent = !settings.reporteDia ? 'Elige primero el día en Ajustes › Reporte'
+      : (dq.length > 1 ? 'Los días ' + dq.join(' y ') : 'El ' + textoDiaMes(dq[0])) + ', en la mañana';
+    const pagos = pagosPorDia();
+    document.getElementById('avisoPagosTxt').textContent = pagos.length ? pagos.map(x=>x.nombres.join(', ') + ': ' + textoDiaMes(x.d)).join(' · ')
+      : 'Pon la fecha límite al editar cada tarjeta';
+    pintarPillAvisos(est);
+  }
+  function pintarPillAvisos(est){
+    est = est || estadoAvisos();
+    document.getElementById('avisosSettingsEstado').textContent = est === 'activo' ? 'Activas' : est === 'bloqueado' ? 'Bloqueadas' : est === 'nosoporta' ? 'No disponible' : 'Activar';
+  }
+  function abrirAvisos(){
+    renderAvisos();
+    toggleOverlay('overlayAvisos', true);
+    // Se prepara todo antes del toque: iPhone exige que el permiso se pida dentro de él.
+    if(avisosSoportados() && Notification.permission !== 'denied') Promise.all([asegurarLlaveAvisos(), registroAvisos()]).catch(e=>logSecurityEvent('avisos_error', errorTexto(e)));
+    if(atajoConfigurado() && !bandejaVersionVista) importarBandeja({ forzar: true, silencioso: true }).then(()=>renderAvisos());
+  }
+  async function activarAvisos(){
+    const btn = document.getElementById('btnAvisosAccion'), caja = document.getElementById('avisosEstado');
+    btn.disabled = true;
+    try{
+      const permiso = await Notification.requestPermission();
+      if(permiso !== 'granted'){ renderAvisos(); if(permiso === 'default') showToast('Para avisarte, Reckly necesita que toques "Permitir"'); return; }
+      caja.textContent = 'Activando… puede tardar unos segundos.';
+      const a = await asegurarLlaveAvisos();
+      a.on = true; a.hash = ''; guardarAvisos(a);
+      await suscripcionAvisos();
+      if(!bandejaVersionVista) bandejaVersionVista = Number((await llamarBandeja({ accion: 'leer' })).version) || 1;
+      if(bandejaVersionVista >= AVISOS_BANDEJA){ await sincronizarAvisos(true); showToast('🔔 Notificaciones activas'); }
+      renderAvisos();
+    }catch(e){
+      const a = leerAvisos(); a.on = false; guardarAvisos(a);
+      logSecurityEvent('avisos_error', errorTexto(e));
+      renderAvisos();
+      caja.textContent = '⚠️ No se pudieron activar: ' + cleanText(errorTexto(e), 200);
+    }
+  }
+  async function desuscribirAvisos(){
+    const reg = 'serviceWorker' in navigator ? await navigator.serviceWorker.getRegistration() : null;
+    const sub = reg && reg.pushManager ? await reg.pushManager.getSubscription() : null;
+    if(sub) await sub.unsubscribe();
+  }
+  async function desactivarAvisos(){
+    const a = leerAvisos();
+    a.on = false; a.hash = ''; guardarAvisos(a);
+    avisosInfo = null;
+    try{ if(atajoConfigurado() && a.id && bandejaVersionVista >= AVISOS_BANDEJA) await llamarBandeja({ accion: 'quitarAviso', id: a.id }); }catch(e){ logSecurityEvent('avisos_error', errorTexto(e)); }
+    try{ await desuscribirAvisos(); }catch(e){} // aunque la bandeja no responda, ya no puede llegar ninguno
+  }
+  document.getElementById('openAvisos').onclick = abrirAvisos;
+  document.getElementById('cerrarAvisos').onclick = ()=>toggleOverlay('overlayAvisos', false);
+  document.getElementById('btnAvisosAccion').onclick = ()=>{
+    const est = estadoAvisos();
+    if(est === 'apagado'){ activarAvisos(); return; }
+    toggleOverlay('overlayAvisos', false);
+    abrirAtajo();
+  };
+  [['swAvisoDiario', 'diario'], ['swAvisoReporte', 'reporte'], ['swAvisoPagos', 'pagos']].forEach(([id, clave])=>{
+    document.getElementById(id).onclick = ()=>{ const a = leerAvisos(); a[clave] = !a[clave]; guardarAvisos(a); renderAvisos(); programarAvisos(); };
+  });
+  document.querySelectorAll('#avisoHoraSeg button').forEach(b=>{
+    b.onclick = ()=>{ const a = leerAvisos(); a.hora = Number(b.dataset.hora); guardarAvisos(a); renderAvisos(); programarAvisos(); };
+  });
+  document.getElementById('btnAvisoPrueba').onclick = async e=>{
+    const btn = e.currentTarget;
+    btn.disabled = true;
+    try{
+      if(!bandejaVersionVista) await importarBandeja({ forzar: true, silencioso: true });
+      await sincronizarAvisos(false);
+      await llamarBandeja({ accion: 'probarAviso', id: leerAvisos().id });
+      showToast('🔔 Enviada: debe llegarte en unos segundos');
+    }catch(err){
+      logSecurityEvent('avisos_error', errorTexto(err));
+      document.getElementById('avisosEstado').textContent = '⚠️ No se pudo enviar la prueba: ' + cleanText(errorTexto(err), 200);
+    }
+    btn.disabled = false;
+  };
+  document.getElementById('btnAvisosDesactivar').onclick = async ()=>{
+    if(!confirm('¿Desactivar las notificaciones en este teléfono?')) return;
+    await desactivarAvisos();
+    renderAvisos();
+    showToast('Notificaciones desactivadas');
+  };
+  // Al tocar una notificación: abre lo que corresponde (con Reckly ya desbloqueada).
+  function abrirDesdeAviso(tipo){
+    if(!['diario', 'reporte', 'pago', 'prueba'].includes(tipo)) return;
+    cuandoDesbloqueada('aviso', ()=>{
+      // Las pantallas de Ajustes se cierran; un formulario a medio llenar no se interrumpe.
+      ['overlaySettings', 'overlayAvisos', 'overlayReporte', 'overlayAtajo'].forEach(id=>{ if(document.getElementById(id)) toggleOverlay(id, false); });
+      if(document.querySelector('.sheet-overlay.show')) return;
+      if(tipo === 'diario' && data.cuentas.length) document.getElementById('btnAddMov').click();
+      else if(tipo === 'pago' && settings.tcActivado && data.tarjetas.length){
+        document.getElementById('btnAddMovTC').click();
+        document.getElementById('tcTipoPago').click();
+      }
+      else if(tipo === 'reporte'){
+        revisarReporte();
+        if(!document.querySelector('.sheet-overlay.show')){ renderReporteAjustes(); toggleOverlay('overlayReporte', true); }
+      }
+    });
+  }
+  function processAviso(){
+    const v = new URLSearchParams(window.location.search).get('aviso');
+    if(v === null) return;
+    history.replaceState({}, '', window.location.pathname);
+    abrirDesdeAviso(v);
+  }
+  if('serviceWorker' in navigator) navigator.serviceWorker.addEventListener('message', e=>{
+    if(e.data && e.data.reckly === 'aviso') abrirDesdeAviso(String(e.data.tipo || ''));
+  });
+
   // ---------- Copia de seguridad local (exportar / restaurar) ----------
   // Los datos de la app viven solo en localStorage de este dispositivo. La hoja de
   // Google guarda los movimientos, pero NO las cuentas, tarjetas, saldos iniciales
@@ -2538,7 +2817,8 @@
   // v10: dos claves. La del enlace del atajo solo registra y ve la lista de cuentas; leer,
   // borrar y enviar saldos exige la clave de la app, que nunca sale de Reckly.
   // v11: retención automática según el tope legal, sumando las cuentas del mismo banco.
-  const BANDEJA_VERSION = 11;
+  // v12: envía las notificaciones (textos cifrados en el teléfono). Pide un permiso más: script.external_request.
+  const BANDEJA_VERSION = 12;
   let avisoVersionBandeja = false;
   let avisoAutorizarBandeja = false;
 
@@ -2616,6 +2896,7 @@ function desactivar_(p) {
     Object.keys(props_().getProperties()).forEach(function (k) { if (k.indexOf('mov_') === 0) props_().deleteProperty(k); });
   }
   quitarActivadores_();
+  borrarAvisos_();
   return salida_({ ok: true });
 }
 
@@ -2729,12 +3010,15 @@ function escribirHoja_(r, pend) {
 
   // Código de la bandeja que el usuario pega en Extensiones › Apps Script de su hoja.
   function codigoBandeja(clave, claveApp){
+    if(!window.RecklyAvisos) throw new Error('Reckly no terminó de cargar: toca Ajustes › Actualizar Reckly e inténtalo de nuevo');
     return `// Reckly · Bandeja de los botones rápidos (iPhone y Android)
 // Reckly la instala sola. Si la instalas a mano: pega este código en un proyecto de
 // Apps Script y usa Implementar > Nueva implementación > Aplicación web
 //   Ejecutar como: Yo   ·   Quién tiene acceso: Cualquier usuario
 // También suma cada medianoche los intereses de tus cuentas con rendimiento en tu hoja
-// de Reckly: por eso usa permiso para editar esa hoja y para ejecutarse sola una vez al día.
+// de Reckly: por eso usa permiso para editar esa hoja y para ejecutarse sola cada día.
+// Y envía tus notificaciones (recordatorio, reporte y pago de tarjetas): por eso usa permiso
+// para conectarse a un servicio externo, que es solo el de notificaciones de tu navegador.
 // Las claves de abajo son secretas: no compartas este código ni la URL.
 const CLAVE = '${clave}';          // la del atajo: solo registrar y ver la lista de cuentas
 const CLAVE_APP = '${claveApp}';   // la de Reckly: todo lo demás
@@ -2787,6 +3071,12 @@ function doPost(e) {
     if (p.accion === 'cuentas') return salida_({ ok: true, cuentas: cuentas_() });
     if (p.accion === 'guardarCuentas') return guardarCuentas_(p);
     if (p.accion === 'guardarRend') return guardarRend_(p);
+    if (p.accion === 'guardarAviso') return guardarAviso_(p);
+    if (p.accion === 'quitarAviso') return quitarAviso_(p);
+    if (p.accion === 'probarAviso') {
+      if (contador_(cache, 'probar_' + minuto, 1) > 5) return salida_({ ok: false, error: 'Espera un minuto para enviar otra prueba' });
+      return probarAviso_(p);
+    }
     if (p.accion === 'desactivar') return desactivar_(p);
     return salida_({ ok: false, error: 'Acción desconocida' });
   } finally {
@@ -2884,7 +3174,7 @@ function agregar_(p) {
 function leer_() {
   const r = rend_();
   return salida_({ ok: true, version: VERSION, movimientos: pendientes_(), nocturno: NOCTURNO,
-    rend: r ? { activo: !!r.activo, ultimo: r.ultimo || null } : null });
+    rend: r ? { activo: !!r.activo, ultimo: r.ultimo || null } : null, avisos: resumenAvisos_() });
 }
 
 function confirmar_(p) {
@@ -2928,7 +3218,7 @@ function rend_() {
     return r && typeof r === 'object' && Array.isArray(r.cuentas) ? r : null;
   } catch (err) { return null; }
 }
-${codigoBandejaNocturno()}
+${codigoBandejaNocturno()}${window.RecklyAvisos.codigoBandeja()}
 function salida_(obj) {
   // Los atajos muestran "mensaje" en la notificación, también cuando hay un error.
   if (obj && obj.ok === false && !obj.mensaje) obj.mensaje = '❌ ' + obj.error;
@@ -3134,7 +3424,8 @@ function salida_(obj) {
       // Dentro de la hoja basta con 'spreadsheets.currentonly': Google solo pide acceso a
       // ESA hoja. Las bandejas sueltas (versiones anteriores) conservan su permiso de siempre.
       oauthScopes: [ligada ? 'https://www.googleapis.com/auth/spreadsheets.currentonly' : 'https://www.googleapis.com/auth/spreadsheets',
-        'https://www.googleapis.com/auth/script.scriptapp']
+        'https://www.googleapis.com/auth/script.scriptapp',
+        'https://www.googleapis.com/auth/script.external_request'] // enviar las notificaciones
     }), null, 2);
   }
 
@@ -3269,6 +3560,7 @@ function salida_(obj) {
       acc.textContent = '🔑 Autorizar en Google'; acc.style.display = 'flex'; acc.dataset.accion = 'autorizar';
     } else if(paso === 'listo'){
       acc.textContent = '⚡ Poner el botón en mi teléfono'; acc.style.display = 'flex'; acc.dataset.accion = 'atajo';
+      if(estadoAvisos() !== 'activo'){ sec.textContent = '🔔 Activar notificaciones'; sec.style.display = 'flex'; sec.dataset.accion = 'avisos'; }
     } else if(paso === 'error'){
       acc.textContent = 'Intentar de nuevo'; acc.style.display = 'flex'; acc.dataset.accion = 'reintentar';
       sec.textContent = '📋 Copiar detalle del error'; sec.style.display = 'flex'; sec.dataset.accion = 'detalle';
@@ -3298,7 +3590,7 @@ function salida_(obj) {
             pintarInicio('autorizar', 'Se abrió la ventana de Google: elige tu cuenta y toca \"Permitir\". Si sale \"Google no verificó esta app\", toca \"Configuración avanzada\" › \"Ir a Reckly\" (es normal: la bandeja es tuya). Luego vuelve a Reckly. Si no la ves, toca el botón.');
           } else {
             cerrarVentana(ventana);
-            pintarInicio('autorizar', 'Falta un último toque: Google pide que apruebes los permisos de tu bandeja (escribir los intereses en tu hoja y ejecutarse sola cada medianoche). Es una sola vez.');
+            pintarInicio('autorizar', 'Falta un último toque: Google pide que apruebes los permisos de tu bandeja (escribir los intereses en tu hoja, ejecutarse sola cada día y enviar tus notificaciones). Es una sola vez.');
           }
         } else {
           cerrarVentana(ventana);
@@ -3356,6 +3648,7 @@ function salida_(obj) {
     if(a === 'api'){ abrirInterruptorApi(); return; }
     if(a === 'continuar'){ continuarInicio(); return; }
     if(a === 'detalle'){ copiarTexto(detalleFallo(), '📋 Detalle copiado'); return; }
+    if(a === 'avisos'){ toggleOverlay('overlayInicio', false); abrirAvisos(); return; }
     // Reintentar tras un error: el permiso (si venció) se pide dentro del toque.
     instalarInicio(pedirTokenScript());
   };
@@ -3372,7 +3665,7 @@ function salida_(obj) {
     bandejaVersionVista = Number(j.version) || 1;
     leerEstadoNocturno(j);
     if(settings.bandejaPorAutorizar){ settings.bandejaPorAutorizar = false; saveSettingsLS(); }
-    sincronizarCuentasBandeja(true).then(()=>sincronizarRendBandeja(true));
+    sincronizarCuentasBandeja(true).then(()=>sincronizarRendBandeja(true)).then(()=>sincronizarAvisos(true)).catch(falloAvisos);
     return true;
   }
   // Al abrir: si Android cerró Reckly mientras se encendía el interruptor, se retoma.
@@ -3515,7 +3808,7 @@ function salida_(obj) {
       }
       if(settings.bandejaPorAutorizar){ settings.bandejaPorAutorizar = false; saveSettingsLS(); }
       leerEstadoNocturno(j);
-      if(bandejaVersionVista >= 3) sincronizarCuentasBandeja(false).then(()=>sincronizarRendBandeja(false));
+      if(bandejaVersionVista >= 3) sincronizarCuentasBandeja(false).then(()=>sincronizarRendBandeja(false)).then(()=>sincronizarAvisos(false, j.avisos)).catch(falloAvisos);
       const lista = Array.isArray(j.movimientos) ? j.movimientos.slice(0, 500) : [];
       const procesados = [];
       const sinCuenta = new Set();
@@ -3983,7 +4276,7 @@ function salida_(obj) {
     window.open(enlaceRapido(), '_blank', 'noopener');
   };
   document.getElementById('btnAtajoDesactivar').onclick = async ()=>{
-    if(!confirm('¿Desactivar los botones rápidos?\n\nReckly dejará de leer la bandeja, los intereses ya no se sumarán solos en tu hoja cada noche y se generará una clave nueva: tendrías que volver a activar la bandeja y volver a crear tus atajos (iPhone y Android).')) return;
+    if(!confirm('¿Desactivar los botones rápidos?\n\nReckly dejará de leer la bandeja, los intereses ya no se sumarán solos en tu hoja cada noche, no te llegarán notificaciones y se generará una clave nueva: tendrías que volver a activar la bandeja y volver a crear tus atajos (iPhone y Android).')) return;
     // Primero se traen los movimientos pendientes; después la bandeja se apaga del todo (deja de
     // aceptar las claves y borra lo que guardaba) y Reckly olvida las claves.
     try{
@@ -3993,6 +4286,7 @@ function salida_(obj) {
       }
     }
     catch(e){ logSecurityEvent('atajo_bandeja_error', 'desactivar: ' + errorTexto(e)); }
+    await desactivarAvisos();
     settings.atajoUrl = '';
     settings.atajoClave = '';
     settings.atajoClaveApp = '';
@@ -4481,6 +4775,7 @@ function salida_(obj) {
     selectedEmoji = ''; selectedColor = '';
     setSwitch('swIncluirTC', true);
     ponerManejoForm(null);
+    ponerPagoForm(0);
     buildPickers({ reiniciar: true });
     toggleOverlay('overlayTarjeta', true);
   }
@@ -4496,11 +4791,27 @@ function salida_(obj) {
     selectedEmoji = t.emoji || ''; selectedColor = t.color || '';
     setSwitch('swIncluirTC', t.incluirTotal);
     ponerManejoForm(t.manejo);
+    ponerPagoForm(t.pagoDia);
     buildPickers({ reiniciar: true });
     toggleOverlay('overlayTarjeta', true);
   }
   document.getElementById('cancelTarjeta').onclick = ()=>toggleOverlay('overlayTarjeta', false);
   document.getElementById('swIncluirTC').onclick = ()=>setSwitch('swIncluirTC', !isOn('swIncluirTC'));
+
+  // --- Fecha límite de pago en el formulario de la tarjeta ---
+  document.getElementById('inTarjetaPago').innerHTML = '<option value="0">Sin fecha</option>' + Array.from({length:31}, (_, i)=>i + 1)
+    .map(n=>`<option value="${n}">${n === 31 ? 'Último día del mes' : 'Día ' + n + ' de cada mes'}</option>`).join('');
+  function ponerPagoForm(dia){
+    document.getElementById('inTarjetaPago').value = String(sanitizeDiaMes(dia));
+    actualizarNotaPago();
+  }
+  function actualizarNotaPago(){
+    const p = proximoPago(Number(document.getElementById('inTarjetaPago').value));
+    const a = leerAvisos(), avisa = estadoAvisos() === 'activo' && a.pagos;
+    document.getElementById('pagoNota').textContent = !p ? ''
+      : 'Próxima fecha límite: ' + (p.faltan ? fechaLargaDia(p.k) : 'hoy') + '. ' + (avisa ? 'Ese día en la mañana Reckly te enviará una notificación.' : 'Para que Reckly te avise ese día, activa Ajustes › 🔔 Notificaciones.');
+  }
+  document.getElementById('inTarjetaPago').addEventListener('change', actualizarNotaPago);
 
   // --- Cuota de manejo en el formulario de la tarjeta ---
   document.getElementById('inManejoDia').innerHTML = Array.from({length:31}, (_, i)=>i + 1)
@@ -4546,6 +4857,7 @@ function salida_(obj) {
     const tAnterior = editingTarjetaId ? data.tarjetas.find(t=>t.id===editingTarjetaId) : null;
     const manejo = leerManejoForm(tAnterior && tAnterior.manejo);
     if(manejo === false){ showToast('Escribe el valor de la cuota de manejo'); return; }
+    const pagoDia = sanitizeDiaMes(document.getElementById('inTarjetaPago').value);
 
     if(editingTarjetaId){
       const t = data.tarjetas.find(t=>t.id===editingTarjetaId);
@@ -4557,6 +4869,7 @@ function salida_(obj) {
       t.incluirTotal = incluirTotal;
       t.emoji = selectedEmoji; t.color = selectedColor;
       t.manejo = manejo;
+      t.pagoDia = pagoDia;
       if(oldNombre !== nombre){
         data.movimientosTC.forEach(m=>{ if(m.tarjeta===oldNombre) m.tarjeta = nombre; });
         data.planesCuotas.forEach(p=>{ if(p.tarjeta===oldNombre) p.tarjeta = nombre; });
@@ -4567,13 +4880,14 @@ function salida_(obj) {
       const cupoInicial = currencyValue(document.getElementById('inTarjetaCupo'));
       data.tarjetas.push({
         id: uid(), nombre, cupoInicial, incluirTotal,
-        emoji: selectedEmoji, color: selectedColor, oculto: false, manejo
+        emoji: selectedEmoji, color: selectedColor, oculto: false, manejo, pagoDia
       });
     }
     save();
     toggleOverlay('overlayTarjeta', false);
     render();
     showToast('Tarjeta guardada');
+    programarAvisos();
   };
 
   document.getElementById('deleteTarjeta').onclick = ()=>{
@@ -4594,6 +4908,7 @@ function salida_(obj) {
     toggleOverlay('overlayTarjeta', false);
     render();
     showToast('Tarjeta eliminada');
+    programarAvisos();
   };
 
   // ---------- Movimientos ----------
@@ -6644,6 +6959,7 @@ function salida_(obj) {
   // Se deja pintar la pantalla antes de mostrar la confirmación del Atajo.
   setTimeout(()=>cuandoDesbloqueada('quickadd', processQuickAdd), 60);
   setTimeout(()=>cuandoDesbloqueada('nuevo', processNuevoMovimiento), 80);
+  setTimeout(processAviso, 90);
   // Busca una versión nueva publicada en GitHub poco después de abrir la app.
   setTimeout(()=>comprobarActualizacion({ forzar: true }), 2500);
   // Trae los movimientos que el atajo del iPhone dejó en la bandeja.

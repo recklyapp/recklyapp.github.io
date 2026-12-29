@@ -26,14 +26,15 @@
   - connect-src: solo las APIs de Google que usa la app y la bandeja del Atajo (Apps Script).
   - Sin 'unsafe-inline' ni 'unsafe-eval' para scripts. 'unsafe-inline' en estilos es un riesgo
     residual documentado en SECURITY.md (atributos style en el HTML).
+  - worker-src: solo sw.js, que muestra las notificaciones (no intercepta la red).
   frame-ancestors no funciona en <meta>; está en _headers para cuando haya hosting con headers.
 -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' https://accounts.google.com/gsi/client; connect-src 'self' https://sheets.googleapis.com https://script.googleapis.com https://oauth2.googleapis.com https://accounts.google.com/gsi/ https://script.google.com https://script.googleusercontent.com; style-src 'self' 'unsafe-inline' https://accounts.google.com/gsi/style; img-src 'self'; font-src 'none'; frame-src https://accounts.google.com/gsi/; object-src 'none'; media-src 'none'; worker-src 'none'; manifest-src 'self'; base-uri 'none'; form-action 'none'; upgrade-insecure-requests">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' https://accounts.google.com/gsi/client; connect-src 'self' https://sheets.googleapis.com https://script.googleapis.com https://oauth2.googleapis.com https://accounts.google.com/gsi/ https://script.google.com https://script.googleusercontent.com; style-src 'self' 'unsafe-inline' https://accounts.google.com/gsi/style; img-src 'self'; font-src 'none'; frame-src https://accounts.google.com/gsi/; object-src 'none'; media-src 'none'; worker-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'; upgrade-insecure-requests">
 <meta name="referrer" content="strict-origin-when-cross-origin">
 <meta http-equiv="Permissions-Policy" content="camera=(), microphone=(), geolocation=(), payment=(), usb=()">
 
 <!-- Tema (claro / oscuro / automático): se aplica antes de pintar para que no haya parpadeo. -->
-<script src="tema.js?v=2026-12-28-59"></script>
+<script src="tema.js?v=2026-12-28-60"></script>
 <script src="https://accounts.google.com/gsi/client" async defer referrerpolicy="strict-origin-when-cross-origin"></script>
 <!-- Chart.js 4.5.1 servido desde este repositorio + Subresource Integrity (mismo hash publicado por cdnjs). -->
 <script src="vendor/chart.umd.min.js" integrity="sha512-WoViKhKD4qI2WruSZqv9+kvM4WfFhUMQCLN4QlDTt5aU56fLQy2gYoxWIqlEnXqJy/+Ac5q/hk1oWfqnMDhwMA=="></script>
@@ -226,6 +227,12 @@
   .swrow{display:flex; align-items:center; justify-content:space-between; padding:10px 0; border-bottom:1px solid var(--line);}
   .swrow:last-child{border-bottom:none;}
   .swrow .swlabel{font-size:13.5px; font-weight:600;}
+  .swrow .swlabel small{display:block; font-size:11.5px; font-weight:500; color:var(--ink-soft); margin:2px 12px 0 0; line-height:1.35;}
+  .aviso-hora{padding:10px 0; margin:0; border-bottom:1px solid var(--line);}
+  .aviso-hora small{display:block; font-size:11.5px; color:var(--ink-soft); margin-top:6px;}
+  .aviso-hora .toggle2 button{padding:10px 4px; font-size:12.5px;}
+  .tc-pago{font-size:11px; font-weight:600; color:var(--ink-soft); margin-top:3px;}
+  .tc-pago.cerca{color:var(--down);}
   .swtoggle{width:44px; height:26px; border-radius:999px; background:var(--line); position:relative; cursor:pointer; transition:background .15s; flex-shrink:0;}
   .swtoggle.on{background:var(--up);}
   .swtoggle .knob{position:absolute; top:3px; left:3px; width:20px; height:20px; border-radius:50%; background:#fff; transition:left .15s; box-shadow:0 1px 3px rgba(0,0,0,.25);}
@@ -688,6 +695,10 @@
       <span>📊 Reporte<small>PDF de una página con el resumen de tus cuentas, movimientos y categorías, cada quincena o cada mes</small></span>
       <span class="atajo-pill" id="reporteSettingsEstado">Día 1</span>
     </button>
+    <button class="guide-link atajo-link" id="openAvisos">
+      <span>🔔 Notificaciones<small>Recordatorio de cada noche, reporte y fecha límite de tus tarjetas</small></span>
+      <span class="atajo-pill" id="avisosSettingsEstado">Activar</span>
+    </button>
     <button class="guide-link atajo-link" id="btnActualizarApp">
       <span>⬇️ Actualizar Reckly<small id="appBuildInfo">Busca la última versión y recarga · tus datos no se borran</small></span>
       <span class="atajo-pill" id="actualizacionPill">Al día</span>
@@ -698,7 +709,7 @@
     <a class="guide-link" href="privacidad.html" target="_blank" rel="noopener" style="text-decoration:none;">🔏 Política de privacidad <span>›</span></a>
     <button class="guide-link" id="btnDisconnectGoogle" style="color:var(--down);">🔌 Desconectar Google Drive <span>›</span></button>
 
-    <div id="appBuild" data-build="2026-12-28-59" style="font-size:11px; color:var(--ink-soft); margin:14px 0 10px;">Reckly · build 2026-12-28-59</div>
+    <div id="appBuild" data-build="2026-12-28-60" style="font-size:11px; color:var(--ink-soft); margin:14px 0 10px;">Reckly · build 2026-12-28-60</div>
     <div class="sheet-actions">
       <button class="btn primary" id="cancelSettings">Cerrar</button>
     </div>
@@ -730,6 +741,42 @@
     <button class="guide-link" id="btnReporteUltimo" style="display:none;">⬇️ Descargar de nuevo el último reporte <span>›</span></button>
     <div class="sheet-actions">
       <button class="btn primary" id="cerrarReporte">Cerrar</button>
+    </div>
+  </div>
+</div>
+
+<!-- Notificaciones -->
+<div class="sheet-overlay" id="overlayAvisos">
+  <div class="sheet">
+    <h2>🔔 Notificaciones</h2>
+    <div class="atajo-estado" id="avisosEstado" role="status"></div>
+    <button class="btn primary btn-ancho" id="btnAvisosAccion"></button>
+    <div id="avisosOpciones" style="display:none;">
+      <div class="swrow">
+        <span class="swlabel">Recordatorio de cada noche<small>Uno solo al día, para registrar tus movimientos</small></span>
+        <div class="swtoggle on" id="swAvisoDiario"><div class="knob"></div></div>
+      </div>
+      <div class="field aviso-hora" id="avisoHoraField">
+        <div class="toggle2 toggle-frec" id="avisoHoraSeg">
+          <button type="button" data-hora="19">7:30 p. m.</button>
+          <button type="button" data-hora="20">8:30 p. m.</button>
+          <button type="button" data-hora="21">9:30 p. m.</button>
+        </div>
+        <small>Puede llegar unos 15 minutos antes o después.</small>
+      </div>
+      <div class="swrow">
+        <span class="swlabel">Tu reporte está listo<small id="avisoReporteTxt"></small></span>
+        <div class="swtoggle on" id="swAvisoReporte"><div class="knob"></div></div>
+      </div>
+      <div class="swrow">
+        <span class="swlabel">Fecha límite de pago de tarjetas<small id="avisoPagosTxt"></small></span>
+        <div class="swtoggle on" id="swAvisoPagos"><div class="knob"></div></div>
+      </div>
+      <button class="btn ghost btn-ancho" id="btnAvisoPrueba" style="margin-top:12px;">Enviar una de prueba</button>
+      <button class="guide-link" id="btnAvisosDesactivar" style="color:var(--down); margin-top:8px;">Desactivar en este teléfono</button>
+    </div>
+    <div class="sheet-actions">
+      <button class="btn primary" id="cerrarAvisos">Cerrar</button>
     </div>
   </div>
 </div>
@@ -1135,6 +1182,11 @@
       <div style="font-size:11px; color:var(--ink-soft); margin-top:6px;">Cuánto cupo tenías disponible al momento de agregar la tarjeta. Después se ajusta solo con tus compras y pagos.</div>
     </div>
     <div class="field">
+      <label for="inTarjetaPago">Fecha límite de pago</label>
+      <select id="inTarjetaPago"></select>
+      <div class="rend-nota" id="pagoNota"></div>
+    </div>
+    <div class="field">
       <label>Ícono y color (opcional)</label>
       <button type="button" class="apariencia-btn" id="aparienciaBtnTC" aria-expanded="false" aria-controls="aparienciaPanelTC">
         <span class="apariencia-prev vacia" id="aparienciaPrevTC"></span>
@@ -1435,7 +1487,8 @@
 
 <!-- "?v=" con la versión: cuando hay una versión nueva, el navegador descarga el app.js nuevo
      en lugar de usar el guardado en caché. Debe coincidir con data-build de #appBuild. -->
-<script src="reporte.js?v=2026-12-28-59"></script>
-<script src="app.js?v=2026-12-28-59"></script>
+<script src="reporte.js?v=2026-12-28-60"></script>
+<script src="avisos.js?v=2026-12-28-60"></script>
+<script src="app.js?v=2026-12-28-60"></script>
 </body>
 </html>

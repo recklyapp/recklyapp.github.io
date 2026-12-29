@@ -37,7 +37,7 @@
   <div class="wrap">
     <a class="marca" href="./"><img src="icon-192.png" alt=""><b>Reckly</b></a>
     <h1>Política de privacidad</h1>
-    <p class="fecha">Última actualización: 23 de diciembre de 2026</p>
+    <p class="fecha">Última actualización: 28 de diciembre de 2026</p>
   </div>
 </header>
 
@@ -62,6 +62,7 @@
       <li><b>Datos que tú escribes:</b> nombres y saldos de tus cuentas y tarjetas, movimientos (monto, fecha, categoría y descripción), programaciones y preferencias de la app.</li>
       <li><b>Datos de tu cuenta de Google</b>, solo si decides conectarla: el permiso de acceso que Google entrega a la app. Reckly no lee tu correo, tus contactos ni tus otros archivos.</li>
       <li><b>Seguridad de la app:</b> si activas el bloqueo, Reckly guarda una versión cifrada (hash) de tu PIN, o usa Face ID o la huella a través de tu teléfono. Reckly nunca recibe tu rostro ni tu huella.</li>
+      <li><b>Notificaciones</b>, solo si las activas: la dirección que tu teléfono da para recibir avisos, tu zona horaria, la hora del recordatorio, y los días de tu reporte y de pago de tus tarjetas.</li>
     </ul>
   </section>
 
@@ -79,14 +80,16 @@
     <ul>
       <li><code>drive.file</code>: crear y actualizar únicamente la hoja de Reckly. No da acceso a tus otros archivos de Drive.</li>
       <li><code>script.projects</code> y <code>script.deployments</code>: crear en tu cuenta la pequeña «bandeja» de Google Apps Script que recibe los movimientos del botón rápido del iPhone y suma los intereses cada noche. Para eso guarda, dentro de tu propia cuenta de Google, los nombres de tus cuentas y tarjetas, el saldo y la tasa de tus cuentas y los movimientos que Reckly todavía no ha traído.</li>
-      <li>La bandeja pide en tu cuenta <code>spreadsheets.currentonly</code> (solo la hoja de Reckly) y <code>script.scriptapp</code> (ejecutarse una vez al día para sumar los intereses de tus cuentas con rendimiento).</li>
+      <li>La bandeja pide en tu cuenta <code>spreadsheets.currentonly</code> (solo la hoja de Reckly) y <code>script.scriptapp</code> (ejecutarse sola a ciertas horas, para sumar los intereses de tus cuentas con rendimiento y enviarte los avisos que elijas).</li>
+      <li>También pide <code>script.external_request</code> (conectarse a internet). Lo usa únicamente para entregar tus notificaciones, si las activas. Google muestra este permiso con un texto general, «conectarse a un servicio externo», pero la bandeja solo puede enviar a los servicios de notificaciones de los teléfonos y navegadores.</li>
     </ul>
     <p>El uso y la transferencia de la información recibida de las API de Google se ajustan a la <a href="https://developers.google.com/terms/api-services-user-data-policy" target="_blank" rel="noopener">Política de datos de usuario de los servicios de API de Google</a>, incluidos los requisitos de uso limitado. Los datos de Google se usan solo para mostrar y respaldar tus finanzas dentro de Reckly; no se usan para publicidad, no se venden y no se usan para entrenar modelos de inteligencia artificial.</p>
   </section>
 
   <section>
     <h2>5. Con quién se comparten</h2>
-    <p>Con nadie. Reckly no tiene servidores ni bases de datos propias, así que nunca recibe tus datos. La información solo viaja entre tu teléfono y tu propia cuenta de Google, de forma cifrada (HTTPS). Los servicios que hacen funcionar la app son GitHub Pages, que entrega la página, y Google, si decides conectar tu cuenta.</p>
+    <p>Reckly no vende ni comparte tus datos. No tiene servidores ni bases de datos propias, así que nunca los recibe. La información viaja entre tu teléfono y tu propia cuenta de Google, de forma cifrada (HTTPS). Los servicios que hacen funcionar la app son GitHub Pages, que entrega la página, y Google, si decides conectar tu cuenta.</p>
+    <p><b>Notificaciones:</b> si las activas, tu bandeja las entrega a través del servicio de notificaciones de tu teléfono o navegador (Apple, Google, Mozilla o Microsoft). Tu teléfono cifra el texto de cada aviso antes de guardarlo en la bandeja, así que ni esos servicios ni la bandeja pueden leerlo; sí pueden ver a qué hora se envía. El aviso de pago incluye el nombre de tus tarjetas. Ningún aviso incluye saldos ni montos.</p>
   </section>
 
   <section>
@@ -103,6 +106,7 @@
   <section>
     <h2>7. Tus opciones</h2>
     <ul>
+      <li><b>Notificaciones:</b> están apagadas hasta que las actives. Puedes elegir cuáles recibir o quitarlas en Ajustes › Notificaciones; al quitarlas se borra de tu bandeja lo que guardaba para enviarlas.</li>
       <li><b>Desconectar Google:</b> Reckly › Ajustes › Desconectar Google Drive. También puedes quitar el acceso desde <a href="https://myaccount.google.com/permissions" target="_blank" rel="noopener">myaccount.google.com/permissions</a>.</li>
       <li><b>Borrar tus datos:</b> borra los datos del sitio en tu navegador o desinstala la app, y borra la hoja de Reckly de tu Google Drive.</li>
       <li><b>Llevarte tus datos:</b> descarga una copia de seguridad desde Ajustes, o usa la hoja de Google.</li>
