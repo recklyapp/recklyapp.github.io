@@ -2308,7 +2308,6 @@
   // teléfono: va en su propia clave y no se incluye en las copias de seguridad.
   const AVISOS_KEY = 'reckly-avisos';
   const AVISOS_BANDEJA = 12; // versión de la bandeja que sabe enviarlas
-  const HORAS_AVISO = [19, 20, 21];
   let avisosInfo = null;     // último envío según la bandeja: {c: respuesta, f: fecha, x: error}
   let avisosEnCurso = null, avisosTimer = null;
   function leerAvisos(){
@@ -2317,7 +2316,7 @@
     if(!a || typeof a !== 'object') a = {};
     const bien = (v, re) => typeof v === 'string' && re.test(v) ? v : '';
     return { on: a.on === true, id: bien(a.id, /^[a-f0-9]{32}$/), d: bien(a.d, /^[A-Za-z0-9_-]{43}$/), k: bien(a.k, /^[A-Za-z0-9_-]{87}$/),
-      diario: a.diario !== false, hora: HORAS_AVISO.includes(a.hora) ? a.hora : 20, reporte: a.reporte !== false, pagos: a.pagos !== false,
+      pendiente: a.pendiente === true, diario: a.diario !== false, reporte: a.reporte !== false, pagos: a.pagos !== false,
       hash: bien(a.hash, /^[a-z0-9]{1,16}$/) };
   }
   function guardarAvisos(a){ try{ localStorage.setItem(AVISOS_KEY, JSON.stringify(a)); }catch(e){} }
@@ -2327,10 +2326,12 @@
   function estadoAvisos(){
     if(!avisosSoportados()) return 'nosoporta';
     if(Notification.permission === 'denied') return 'bloqueado';
+    // Primero el permiso: iPhone no muestra a Reckly en sus Ajustes hasta que la app lo pide.
+    if(Notification.permission !== 'granted') return 'permiso';
     if(!atajoConfigurado()) return 'bandeja';
     if(settings.bandejaPorAutorizar) return 'autorizar';
     if(bandejaVersionVista && bandejaVersionVista < AVISOS_BANDEJA) return 'actualizar';
-    return leerAvisos().on && Notification.permission === 'granted' ? 'activo' : 'apagado';
+    return leerAvisos().on ? 'activo' : 'apagado';
   }
   // Tarjetas con fecha límite, agrupadas por día (una sola notificación por día).
   function pagosPorDia(){
@@ -2341,7 +2342,7 @@
   }
   const textoDiaMes = d => d === 31 ? 'último día del mes' : 'día ' + d;
   function planAvisos(a){
-    return { tz: zonaHoraria(), h: a.diario ? a.hora : 0,
+    return { tz: zonaHoraria(), h: a.diario ? 20 : 0,
       r: a.reporte && settings.reporteDia ? { d: settings.reporteDia, q: frecReporte() === 'quincenal' ? 1 : 0 } : null,
       t: a.pagos ? pagosPorDia() : [] };
   }
@@ -2387,7 +2388,7 @@
     }
     const sub = await suscripcionAvisos(renovar);
     const plan = planAvisos(a);
-    const h = hashTexto(JSON.stringify([plan, sub.e, a.k]));
+    const h = hashTexto(JSON.stringify([plan, sub.e, a.k, bandejaVersionVista]));
     if(!forzar && h === a.hash) return true;
     const cifrar = o => window.RecklyAvisos.cifrar(o, sub.p, sub.s);
     const cuerpo = { accion: 'guardarAviso', id: a.id, e: sub.e, d: a.d, k: a.k, tz: plan.tz, h: plan.h,
@@ -2428,32 +2429,42 @@
     const textos = {
       nosoporta: ios ? 'En iPhone, las notificaciones solo funcionan si abres Reckly desde su ícono en la pantalla de inicio (iOS 16.4 o posterior). En Safari: Compartir › Agregar a inicio.'
         : 'Este navegador no admite notificaciones. Abre Reckly con Chrome o con la app de Reckly para Android.',
-      bloqueado: ios ? 'Las notificaciones de Reckly están bloqueadas. Actívalas en Ajustes del iPhone › Notificaciones › Reckly y vuelve aquí.'
-        : 'Las notificaciones de Reckly están bloqueadas. En los ajustes de tu teléfono, permite las notificaciones de Reckly y del navegador (Chrome), y vuelve aquí.',
+      bloqueado: ios ? 'Las notificaciones de Reckly están apagadas en tu iPhone. Para encenderlas:\n1. Abre Ajustes del iPhone › Notificaciones.\n2. Busca Reckly en la lista de apps y tócala.\n3. Enciende «Permitir notificaciones».\n4. Cierra Reckly y vuelve a abrirla.'
+        : puedeAbrirAjustes() ? 'Las notificaciones de Reckly están apagadas en tu teléfono. Toca el botón, enciéndelas y vuelve aquí.'
+        : enAppAndroid() ? 'Las notificaciones de Reckly están apagadas. Para encenderlas:\n1. Sal al inicio y mantén presionado el ícono de Reckly.\n2. Toca «Site Settings» (ajustes del sitio).\n3. Entra a Notificaciones y permítelas.\n4. Vuelve a abrir Reckly.'
+        : 'Las notificaciones de Reckly están apagadas. Toca el ícono a la izquierda de la dirección (arriba) › Permisos › Notificaciones, permítelas y recarga.',
+      permiso: 'Reckly te avisará aunque esté cerrada. Toca el botón y elige «Permitir».',
       bandeja: 'Tu bandeja de Google es la que envía los avisos, aunque Reckly esté cerrada. Actívala primero.',
       autorizar: 'Falta autorizar tu bandeja en Google. Es un solo toque.',
       actualizar: 'Tu bandeja necesita una mejora para enviar avisos. Google te pedirá aprobar un permiso nuevo: conectarse al servicio de notificaciones.',
       apagado: 'Reckly te avisará aunque esté cerrada. Tú eliges cuáles avisos recibes.',
-      activo: ['✅ Activas en este teléfono.', textoUltimoAviso()].filter(Boolean).join('\n')
+      activo: ['✅ Activas en este teléfono.', bandejaVersionVista > 0 && bandejaVersionVista < BANDEJA_VERSION ? 'Actualiza tu bandeja para usar los horarios nuevos.' : '', textoUltimoAviso()].filter(Boolean).join('\n')
     };
     caja.textContent = textos[est];
     caja.style.whiteSpace = 'pre-line';
     caja.className = 'atajo-estado' + (est === 'activo' ? ' on' : '');
-    const accion = { bandeja: '⚡ Activar mi bandeja', autorizar: '🔑 Autorizar mi bandeja', actualizar: '🔄 Actualizar mi bandeja', apagado: '🔔 Activar notificaciones' }[est];
+    const viejaBandeja = bandejaVersionVista > 0 && bandejaVersionVista < BANDEJA_VERSION;
+    const accion = { permiso: '🔔 Activar notificaciones', bloqueado: puedeAbrirAjustes() ? '⚙️ Abrir los ajustes de Reckly' : '', activo: viejaBandeja ? '🔄 Actualizar mi bandeja' : '', bandeja: '⚡ Activar mi bandeja', autorizar: '🔑 Autorizar mi bandeja', actualizar: '🔄 Actualizar mi bandeja', apagado: '🔔 Activar notificaciones' }[est];
     btn.style.display = accion ? 'flex' : 'none';
     btn.textContent = accion || '';
     btn.disabled = false;
     document.getElementById('avisosOpciones').style.display = est === 'activo' ? 'block' : 'none';
     setSwitch('swAvisoDiario', a.diario); setSwitch('swAvisoReporte', a.reporte); setSwitch('swAvisoPagos', a.pagos);
-    document.getElementById('avisoHoraField').style.display = a.diario ? 'block' : 'none';
-    document.querySelectorAll('#avisoHoraSeg button').forEach(b=>b.classList.toggle('sel', Number(b.dataset.hora) === a.hora));
     const dq = diasDeCorte(settings.reporteDia);
     document.getElementById('avisoReporteTxt').textContent = !settings.reporteDia ? 'Elige primero el día en Ajustes › Reporte'
       : (dq.length > 1 ? 'Los días ' + dq.join(' y ') : 'El ' + textoDiaMes(dq[0])) + ', en la mañana';
     const pagos = pagosPorDia();
-    document.getElementById('avisoPagosTxt').textContent = pagos.length ? pagos.map(x=>x.nombres.join(', ') + ': ' + textoDiaMes(x.d)).join(' · ')
+    document.getElementById('avisoPagosTxt').textContent = pagos.length ? 'Hacia las 5 p. m. · ' + pagos.map(x=>x.nombres.join(', ') + ': ' + textoDiaMes(x.d)).join(' · ')
       : 'Pon la fecha límite al editar cada tarjeta';
     pintarPillAvisos(est);
+    actualizarNotaPago();
+  }
+  // Android: la app de Reckly abre su pantalla de notificaciones. iPhone no permite que una app web
+  // abra los Ajustes, así que allí se muestran los pasos.
+  function puedeAbrirAjustes(){ return plataformaDetectada() === 'android' && versionAppAndroid() >= APK_AJUSTES; }
+  function abrirAjustesTelefono(){
+    const a = leerAvisos(); a.pendiente = true; guardarAvisos(a);
+    location.href = enlaceAgregar('avisos');
   }
   function pintarPillAvisos(est){
     est = est || estadoAvisos();
@@ -2466,26 +2477,75 @@
     if(avisosSoportados() && Notification.permission !== 'denied') Promise.all([asegurarLlaveAvisos(), registroAvisos()]).catch(e=>logSecurityEvent('avisos_error', errorTexto(e)));
     if(atajoConfigurado() && !bandejaVersionVista) importarBandeja({ forzar: true, silencioso: true }).then(()=>renderAvisos());
   }
+  // Se llama siempre dentro de un toque (iPhone lo exige). Devuelve true si quedó el permiso.
+  // La bandeja puede activarse después: los avisos se le envían solos en cuanto responda.
   async function activarAvisos(){
     const btn = document.getElementById('btnAvisosAccion'), caja = document.getElementById('avisosEstado');
     btn.disabled = true;
     try{
       const permiso = await Notification.requestPermission();
-      if(permiso !== 'granted'){ renderAvisos(); if(permiso === 'default') showToast('Para avisarte, Reckly necesita que toques "Permitir"'); return; }
+      if(permiso !== 'granted'){ renderAvisos(); if(permiso === 'default') showToast('Para avisarte, Reckly necesita que toques "Permitir"'); return false; }
       caja.textContent = 'Activando… puede tardar unos segundos.';
       const a = await asegurarLlaveAvisos();
-      a.on = true; a.hash = ''; guardarAvisos(a);
+      a.on = true; a.hash = ''; a.pendiente = false; guardarAvisos(a);
       await suscripcionAvisos();
-      if(!bandejaVersionVista) bandejaVersionVista = Number((await llamarBandeja({ accion: 'leer' })).version) || 1;
-      if(bandejaVersionVista >= AVISOS_BANDEJA){ await sincronizarAvisos(true); showToast('🔔 Notificaciones activas'); }
-      renderAvisos();
     }catch(e){
       const a = leerAvisos(); a.on = false; guardarAvisos(a);
       logSecurityEvent('avisos_error', errorTexto(e));
       renderAvisos();
       caja.textContent = '⚠️ No se pudieron activar: ' + cleanText(errorTexto(e), 200);
+      return false;
     }
+    try{
+      if(atajoConfigurado() && !settings.bandejaPorAutorizar){
+        if(!bandejaVersionVista) bandejaVersionVista = Number((await llamarBandeja({ accion: 'leer' })).version) || 1;
+        if(bandejaVersionVista >= AVISOS_BANDEJA){ await sincronizarAvisos(true); showToast('🔔 Notificaciones activas'); }
+      }
+      renderAvisos();
+    }catch(e){ // el permiso quedó: Reckly lo intenta otra vez la próxima vez que se abra
+      logSecurityEvent('avisos_error', errorTexto(e));
+      renderAvisos();
+      caja.textContent = '⚠️ Tu bandeja no respondió: ' + cleanText(errorTexto(e), 200) + '\nReckly lo intentará de nuevo al abrirse.';
+    }
+    return true;
   }
+  // ---------- El permiso, la primera vez que se abre la app instalada ----------
+  const PERMISO_KEY = 'reckly-avisos-pedido';
+  function appInstalada(){
+    try{ return navigator.standalone === true || enAppAndroid() || matchMedia('(display-mode: standalone)').matches; }catch(e){ return false; }
+  }
+  function pedirPermisoInicial(intento){
+    intento = intento || 0;
+    let visto = true;
+    try{ visto = localStorage.getItem(PERMISO_KEY) === String(versionAppAndroid() || 1); }catch(e){}
+    if(visto || !appInstalada() || !avisosSoportados() || Notification.permission !== 'default') return;
+    if(document.querySelector('.sheet-overlay.show')){ if(intento < 40) setTimeout(()=>cuandoDesbloqueada('permiso', ()=>pedirPermisoInicial(intento + 1)), 3000); return; }
+    // Se prepara antes del toque, para que iPhone acepte la petición dentro de él.
+    Promise.all([asegurarLlaveAvisos(), registroAvisos()]).catch(e=>logSecurityEvent('avisos_error', errorTexto(e)));
+    toggleOverlay('overlayPermiso', true);
+  }
+  function permisoVisto(){ try{ localStorage.setItem(PERMISO_KEY, String(versionAppAndroid() || 1)); }catch(e){} toggleOverlay('overlayPermiso', false); }
+  document.getElementById('btnPermisoSi').onclick = async e=>{
+    const btn = e.currentTarget;
+    btn.disabled = true;
+    const bien = await activarAvisos();
+    btn.disabled = false;
+    permisoVisto();
+    if(!bien) return;
+    const est = estadoAvisos();
+    if(est === 'autorizar' || est === 'actualizar') abrirAvisos(); // falta un toque en la bandeja
+    else if(est === 'bandeja') showToast('🔔 Listo. Los avisos empiezan cuando conectes Google y actives tu bandeja');
+  };
+  document.getElementById('btnPermisoNo').onclick = ()=>{ permisoVisto(); showToast('Puedes activarlas cuando quieras en Ajustes › Notificaciones'); };
+  // Al volver de los ajustes del teléfono: si ya están permitidas, se terminan de activar solas.
+  document.addEventListener('visibilitychange', ()=>{
+    if(document.visibilityState !== 'visible' || !avisosSoportados()) return;
+    setTimeout(()=>{
+      const a = leerAvisos();
+      if(a.pendiente && Notification.permission === 'granted') activarAvisos();
+      else { pintarPillAvisos(); if(document.getElementById('overlayAvisos').classList.contains('show')) renderAvisos(); else actualizarNotaPago(); }
+    }, 300);
+  });
   async function desuscribirAvisos(){
     const reg = 'serviceWorker' in navigator ? await navigator.serviceWorker.getRegistration() : null;
     const sub = reg && reg.pushManager ? await reg.pushManager.getSubscription() : null;
@@ -2502,15 +2562,13 @@
   document.getElementById('cerrarAvisos').onclick = ()=>toggleOverlay('overlayAvisos', false);
   document.getElementById('btnAvisosAccion').onclick = ()=>{
     const est = estadoAvisos();
-    if(est === 'apagado'){ activarAvisos(); return; }
+    if(est === 'apagado' || est === 'permiso'){ activarAvisos(); return; }
+    if(est === 'bloqueado'){ abrirAjustesTelefono(); return; }
     toggleOverlay('overlayAvisos', false);
     abrirAtajo();
   };
   [['swAvisoDiario', 'diario'], ['swAvisoReporte', 'reporte'], ['swAvisoPagos', 'pagos']].forEach(([id, clave])=>{
     document.getElementById(id).onclick = ()=>{ const a = leerAvisos(); a[clave] = !a[clave]; guardarAvisos(a); renderAvisos(); programarAvisos(); };
-  });
-  document.querySelectorAll('#avisoHoraSeg button').forEach(b=>{
-    b.onclick = ()=>{ const a = leerAvisos(); a.hora = Number(b.dataset.hora); guardarAvisos(a); renderAvisos(); programarAvisos(); };
   });
   document.getElementById('btnAvisoPrueba').onclick = async e=>{
     const btn = e.currentTarget;
@@ -2755,6 +2813,7 @@
     let inicioEnFondo = null;
     const cerrar = ov=>{
       if(ov.id === 'overlaySecreto'){ document.getElementById('secretoCancelar').click(); return; }
+      if(ov.id === 'overlayPermiso'){ document.getElementById('btnPermisoNo').click(); return; }
       ov.classList.remove('show');
     };
     document.querySelectorAll('.sheet-overlay, .error-overlay').forEach(ov=>{
@@ -2818,7 +2877,7 @@
   // borrar y enviar saldos exige la clave de la app, que nunca sale de Reckly.
   // v11: retención automática según el tope legal, sumando las cuentas del mismo banco.
   // v12: envía las notificaciones (textos cifrados en el teléfono). Pide un permiso más: script.external_request.
-  const BANDEJA_VERSION = 12;
+  const BANDEJA_VERSION = 13;
   let avisoVersionBandeja = false;
   let avisoAutorizarBandeja = false;
 
@@ -4014,10 +4073,15 @@ function salida_(obj) {
   const APP_ANDROID_PAQUETE = 'com.reckly.app';
   (function(){
     try{
-      if(String(document.referrer || '').startsWith('android-app://' + APP_ANDROID_PAQUETE)) localStorage.setItem(APP_ANDROID_KEY, '1');
+      if(!String(document.referrer || '').startsWith('android-app://' + APP_ANDROID_PAQUETE)) return;
+      const q = new URLSearchParams(location.search), v = q.get('apk');
+      localStorage.setItem(APP_ANDROID_KEY, /^\d{1,4}$/.test(v || '') ? v : (localStorage.getItem(APP_ANDROID_KEY) || '1'));
+      if(v !== null){ q.delete('apk'); history.replaceState({}, '', location.pathname + (q.toString() ? '?' + q : '') + location.hash); }
     }catch(e){}
   })();
-  const enAppAndroid = ()=>{ try{ return localStorage.getItem(APP_ANDROID_KEY) === '1'; }catch(e){ return false; } };
+  const versionAppAndroid = ()=>{ try{ return Number(localStorage.getItem(APP_ANDROID_KEY)) || 0; }catch(e){ return 0; } };
+  const enAppAndroid = ()=> versionAppAndroid() > 0;
+  const APK_AJUSTES = 7; // desde esta versión, la app sabe abrir los ajustes de notificaciones
   function enlaceAgregar(que){
     return 'intent://agregar/' + que + '#Intent;scheme=reckly;package=' + APP_ANDROID_PAQUETE + ';end';
   }
@@ -4182,7 +4246,7 @@ function salida_(obj) {
     const pendiente = !conectado || porAutorizar || desactualizada;
     if(desactualizada){
       titulo.textContent = 'Actualiza tu bandeja';
-      txt.textContent = 'Hay una versión nueva, más segura. Es un solo toque: no pierdes nada y tus botones siguen funcionando igual.';
+      txt.textContent = 'Hay una versión nueva. Es un solo toque: no pierdes nada y tus botones siguen funcionando igual.';
       btn.textContent = '🔄 Actualizar mi bandeja';
     } else if(porAutorizar){
       titulo.textContent = 'Autoriza tu bandeja';
@@ -4807,10 +4871,23 @@ function salida_(obj) {
   }
   function actualizarNotaPago(){
     const p = proximoPago(Number(document.getElementById('inTarjetaPago').value));
-    const a = leerAvisos(), avisa = estadoAvisos() === 'activo' && a.pagos;
-    document.getElementById('pagoNota').textContent = !p ? ''
-      : 'Próxima fecha límite: ' + (p.faltan ? fechaLargaDia(p.k) : 'hoy') + '. ' + (avisa ? 'Ese día en la mañana Reckly te enviará una notificación.' : 'Para que Reckly te avise ese día, activa Ajustes › 🔔 Notificaciones.');
+    document.getElementById('pagoNota').textContent = p ? 'Próxima fecha límite: ' + (p.faltan ? fechaLargaDia(p.k) : 'hoy') + '.' : '';
+    // Solo si el aviso de ese día no va a llegar: un atajo a lo que falta.
+    const est = estadoAvisos(), lnk = document.getElementById('pagoAviso');
+    const falta = est === 'activo' ? (leerAvisos().pagos ? '' : 'El aviso de pago está apagado · Encenderlo')
+      : est === 'permiso' || est === 'apagado' ? 'Activar notificaciones para que Reckly te avise ese día'
+      : est === 'bloqueado' ? 'Las notificaciones están apagadas · ' + (puedeAbrirAjustes() ? 'Abrir ajustes' : 'Cómo encenderlas')
+      : est === 'nosoporta' ? 'Cómo recibir el aviso ese día'
+      : 'Falta un paso para que te llegue el aviso';
+    lnk.style.display = p && falta ? 'block' : 'none';
+    lnk.textContent = '🔔 ' + falta + ' ›';
   }
+  document.getElementById('pagoAviso').onclick = async ()=>{
+    const est = estadoAvisos();
+    if(est === 'bloqueado' && puedeAbrirAjustes()){ abrirAjustesTelefono(); return; }
+    if(est === 'permiso' || est === 'apagado'){ if(!await activarAvisos() || estadoAvisos() === 'activo') return; }
+    abrirAvisos();
+  };
   document.getElementById('inTarjetaPago').addEventListener('change', actualizarNotaPago);
 
   // --- Cuota de manejo en el formulario de la tarjeta ---
@@ -6967,5 +7044,6 @@ function salida_(obj) {
   // Y los del botón rápido de Android (cola en este mismo teléfono).
   setTimeout(importarRapidoLocal, 120);
   setTimeout(()=>cuandoDesbloqueada('inicio', retomarInicio), 400);
+  setTimeout(()=>cuandoDesbloqueada('permiso', ()=>pedirPermisoInicial()), 700);
   setTimeout(()=>cuandoDesbloqueada('reporte', ()=>revisarReporte()), 900);
 })();

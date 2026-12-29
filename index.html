@@ -34,7 +34,7 @@
 <meta http-equiv="Permissions-Policy" content="camera=(), microphone=(), geolocation=(), payment=(), usb=()">
 
 <!-- Tema (claro / oscuro / automático): se aplica antes de pintar para que no haya parpadeo. -->
-<script src="tema.js?v=2026-12-28-60"></script>
+<script src="tema.js?v=2026-12-28-61"></script>
 <script src="https://accounts.google.com/gsi/client" async defer referrerpolicy="strict-origin-when-cross-origin"></script>
 <!-- Chart.js 4.5.1 servido desde este repositorio + Subresource Integrity (mismo hash publicado por cdnjs). -->
 <script src="vendor/chart.umd.min.js" integrity="sha512-WoViKhKD4qI2WruSZqv9+kvM4WfFhUMQCLN4QlDTt5aU56fLQy2gYoxWIqlEnXqJy/+Ac5q/hk1oWfqnMDhwMA=="></script>
@@ -228,9 +228,13 @@
   .swrow:last-child{border-bottom:none;}
   .swrow .swlabel{font-size:13.5px; font-weight:600;}
   .swrow .swlabel small{display:block; font-size:11.5px; font-weight:500; color:var(--ink-soft); margin:2px 12px 0 0; line-height:1.35;}
-  .aviso-hora{padding:10px 0; margin:0; border-bottom:1px solid var(--line);}
-  .aviso-hora small{display:block; font-size:11.5px; color:var(--ink-soft); margin-top:6px;}
-  .aviso-hora .toggle2 button{padding:10px 4px; font-size:12.5px;}
+  #overlayAvisos, #overlayAtajo{z-index:55;}
+  .pago-aviso{display:block; width:100%; margin-top:8px; padding:2px; border:0; background:none; font:inherit; font-size:12px; font-weight:700; line-height:1.4; color:var(--mint-ink); text-align:left; text-decoration:underline; text-underline-offset:3px; cursor:pointer;}
+  .permiso-lista{list-style:none; margin:4px 0 16px; padding:0;}
+  .permiso-lista li{display:flex; gap:12px; align-items:center; padding:11px 0; border-bottom:1px solid var(--line); font-size:13.5px; font-weight:600; color:var(--ink);}
+  .permiso-lista li:last-child{border-bottom:0;}
+  .permiso-lista span{font-size:20px; line-height:1;}
+  .permiso-lista small{display:block; font-size:11.5px; font-weight:500; color:var(--ink-soft); margin-top:2px;}
   .tc-pago{font-size:11px; font-weight:600; color:var(--ink-soft); margin-top:3px;}
   .tc-pago.cerca{color:var(--down);}
   .swtoggle{width:44px; height:26px; border-radius:999px; background:var(--line); position:relative; cursor:pointer; transition:background .15s; flex-shrink:0;}
@@ -709,7 +713,7 @@
     <a class="guide-link" href="privacidad.html" target="_blank" rel="noopener" style="text-decoration:none;">🔏 Política de privacidad <span>›</span></a>
     <button class="guide-link" id="btnDisconnectGoogle" style="color:var(--down);">🔌 Desconectar Google Drive <span>›</span></button>
 
-    <div id="appBuild" data-build="2026-12-28-60" style="font-size:11px; color:var(--ink-soft); margin:14px 0 10px;">Reckly · build 2026-12-28-60</div>
+    <div id="appBuild" data-build="2026-12-28-61" style="font-size:11px; color:var(--ink-soft); margin:14px 0 10px;">Reckly · build 2026-12-28-61</div>
     <div class="sheet-actions">
       <button class="btn primary" id="cancelSettings">Cerrar</button>
     </div>
@@ -753,16 +757,8 @@
     <button class="btn primary btn-ancho" id="btnAvisosAccion"></button>
     <div id="avisosOpciones" style="display:none;">
       <div class="swrow">
-        <span class="swlabel">Recordatorio de cada noche<small>Uno solo al día, para registrar tus movimientos</small></span>
+        <span class="swlabel">Recordatorio de cada noche<small>Uno al día, a una hora distinta entre las 7 y las 10 p. m.</small></span>
         <div class="swtoggle on" id="swAvisoDiario"><div class="knob"></div></div>
-      </div>
-      <div class="field aviso-hora" id="avisoHoraField">
-        <div class="toggle2 toggle-frec" id="avisoHoraSeg">
-          <button type="button" data-hora="19">7:30 p. m.</button>
-          <button type="button" data-hora="20">8:30 p. m.</button>
-          <button type="button" data-hora="21">9:30 p. m.</button>
-        </div>
-        <small>Puede llegar unos 15 minutos antes o después.</small>
       </div>
       <div class="swrow">
         <span class="swlabel">Tu reporte está listo<small id="avisoReporteTxt"></small></span>
@@ -778,6 +774,21 @@
     <div class="sheet-actions">
       <button class="btn primary" id="cerrarAvisos">Cerrar</button>
     </div>
+  </div>
+</div>
+
+<!-- Permiso de notificaciones: la primera vez que se abre la app instalada -->
+<div class="sheet-overlay" id="overlayPermiso">
+  <div class="sheet">
+    <h2>🔔 ¿Te avisamos?</h2>
+    <div class="atajo-nota">Reckly puede recordarte lo importante, aunque esté cerrada:</div>
+    <ul class="permiso-lista">
+      <li><span>📝</span><div>Registrar tus movimientos<small>Una vez al día, en la noche</small></div></li>
+      <li><span>💳</span><div>Pagar tus tarjetas<small>El día límite de pago, en la tarde</small></div></li>
+      <li><span>📊</span><div>Tu reporte está listo<small>El día que elegiste, en la mañana</small></div></li>
+    </ul>
+    <button class="btn primary btn-ancho" id="btnPermisoSi">Activar notificaciones</button>
+    <button class="btn ghost btn-ancho" id="btnPermisoNo" style="margin-top:8px;">Ahora no</button>
   </div>
 </div>
 
@@ -1185,6 +1196,7 @@
       <label for="inTarjetaPago">Fecha límite de pago</label>
       <select id="inTarjetaPago"></select>
       <div class="rend-nota" id="pagoNota"></div>
+      <button type="button" class="pago-aviso" id="pagoAviso" style="display:none;"></button>
     </div>
     <div class="field">
       <label>Ícono y color (opcional)</label>
@@ -1487,8 +1499,8 @@
 
 <!-- "?v=" con la versión: cuando hay una versión nueva, el navegador descarga el app.js nuevo
      en lugar de usar el guardado en caché. Debe coincidir con data-build de #appBuild. -->
-<script src="reporte.js?v=2026-12-28-60"></script>
-<script src="avisos.js?v=2026-12-28-60"></script>
-<script src="app.js?v=2026-12-28-60"></script>
+<script src="reporte.js?v=2026-12-28-61"></script>
+<script src="avisos.js?v=2026-12-28-61"></script>
+<script src="app.js?v=2026-12-28-61"></script>
 </body>
 </html>

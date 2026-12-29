@@ -156,7 +156,7 @@ function guardarAviso_(p) {
   if (!AVISO_URL_RE.test(e)) return salida_({ ok: false, error: 'Servicio de notificaciones no admitido' });
   if (!AVISO_B64_RE.test(d) || d.length !== 43 || !AVISO_B64_RE.test(k) || k.length !== 87) return salida_({ ok: false, error: 'Llave de notificaciones inválida' });
   if (!TZ_RE.test(tz)) return salida_({ ok: false, error: 'Zona horaria inválida' });
-  const h = Number(p.h), a = { id: id, e: e, d: d, k: k, tz: tz, h: h >= 19 && h <= 21 ? Math.floor(h) : 0, n: cifrado_(p.n), z: cifrado_(p.z), r: null, t: [] };
+  const h = Number(p.h), a = { id: id, e: e, d: d, k: k, tz: tz, h: h >= 1 ? 20 : 0, n: cifrado_(p.n), z: cifrado_(p.z), r: null, t: [] };
   if (!a.n) a.h = 0;
   const dia = function (v) { v = Math.round(Number(v)); return v >= 1 && v <= 31 ? v : 0; };
   if (p.r && dia(p.r.d) && cifrado_(p.r.b)) a.r = { d: dia(p.r.d), q: p.r.q ? 1 : 0, b: cifrado_(p.r.b) };
@@ -201,22 +201,68 @@ function resumenAvisos_() {
   return avisos_().map(function (a) { const s = estadoAviso_(a.id); return { id: a.id, c: s.c || 0, f: s.f || '', x: s.x || '' }; });
 }
 
-// Activadores: uno por la mañana (8:15-8:45) y uno por cada hora de la noche elegida.
+// Activadores diarios, según lo que tenga encendido cada teléfono (hora local, ±15 min):
+//   8:30 reporte · 17:00 fecha límite de pago · 18:30 sortea la hora del recordatorio de hoy
+//   21:30 respaldo, por si el activador de la hora sorteada no se pudo crear.
 function asegurarAvisos_() {
   const quiere = {};
+  let noche = false;
   avisos_().forEach(function (a) {
-    if (a.r || a.t.length) quiere[a.tz + '|8'] = 1;
-    if (a.h) quiere[a.tz + '|' + a.h] = 1;
+    if (a.r) quiere[a.tz + '|8|30'] = 1;
+    if (a.t.length) quiere[a.tz + '|17|0'] = 1;
+    if (a.h) { noche = true; quiere[a.tz + '|18|30'] = 1; quiere[a.tz + '|21|30'] = 1; }
   });
+  if (!noche) quitarSueltos_(null);
   const lista = Object.keys(quiere).sort(), firma = lista.join(',');
   const hay = ScriptApp.getProjectTriggers().filter(function (t) { return t.getHandlerFunction() === 'enviarAvisos'; });
   if (hay.length === lista.length && (props_().getProperty('avisosHoras') || '') === firma) return;
   hay.forEach(function (t) { ScriptApp.deleteTrigger(t); });
   lista.forEach(function (x) {
     const y = x.split('|');
-    ScriptApp.newTrigger('enviarAvisos').timeBased().everyDays(1).atHour(Number(y[1])).nearMinute(30).inTimezone(y[0]).create();
+    ScriptApp.newTrigger('enviarAvisos').timeBased().everyDays(1).atHour(Number(y[1])).nearMinute(Number(y[2])).inTimezone(y[0]).create();
   });
   props_().setProperty('avisosHoras', firma);
+}
+
+// Recordatorio a una hora distinta cada noche. Se sortea entre las 7:15 y las 9:30 p. m.
+// porque Google puede ejecutar el activador 15 minutos antes o después: así siempre cae
+// entre las 7 y las 10. Todos los teléfonos de una misma zona horaria comparten la hora.
+function sortearNoche_(lista, ahora) {
+  const horas = {};
+  lista.forEach(function (a) {
+    if (!a.h) return;
+    const hoy = Utilities.formatDate(ahora, a.tz, 'yyyy-MM-dd'), min = minutos_(ahora, a.tz), est = estadoAviso_(a.id);
+    if (min < 1080 || min >= 1140 || est.n === hoy || est.pd === hoy) return;
+    if (!horas[a.tz]) horas[a.tz] = ahora.getTime() + (1155 + Math.floor(Math.random() * 136) - min) * 60000;
+    est.pd = hoy; est.p = horas[a.tz];
+    guardarEstadoAviso_(a.id, est);
+  });
+  const nuevas = Object.keys(horas);
+  if (!nuevas.length) return;
+  quitarSueltos_(ahora.getTime() - 3600000);
+  const mapa = sueltos_();
+  nuevas.forEach(function (tz) {
+    try { mapa[ScriptApp.newTrigger('avisoNoche').timeBased().at(new Date(horas[tz])).create().getUniqueId()] = horas[tz]; } catch (err) {} // queda el de respaldo
+  });
+  props_().setProperty('avisosSueltos', JSON.stringify(mapa));
+}
+function minutos_(ahora, tz) { return Number(Utilities.formatDate(ahora, tz, 'H')) * 60 + Number(Utilities.formatDate(ahora, tz, 'm')); }
+function sueltos_() { try { return JSON.parse(props_().getProperty('avisosSueltos') || '{}') || {}; } catch (err) { return {}; } }
+// Los activadores de una sola vez no se borran solos: se quitan los anteriores a "limite" (null = todos).
+function quitarSueltos_(limite, uid) {
+  const mapa = sueltos_(), quedan = {};
+  ScriptApp.getProjectTriggers().forEach(function (t) {
+    if (t.getHandlerFunction() !== 'avisoNoche') return;
+    const id = t.getUniqueId();
+    if (limite !== null && id !== uid && mapa[id] > limite) quedan[id] = mapa[id]; else ScriptApp.deleteTrigger(t);
+  });
+  props_().setProperty('avisosSueltos', JSON.stringify(quedan));
+}
+function avisoNoche(e) {
+  enviarAvisos();
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(30000)) return;
+  try { quitarSueltos_(Date.now() - 3600000, e && e.triggerUid); } finally { lock.releaseLock(); }
 }
 
 // Lo ejecuta Google (activadores). Cada aviso sale como máximo una vez al día.
@@ -224,20 +270,27 @@ function enviarAvisos() {
   const lock = LockService.getScriptLock();
   if (!lock.tryLock(30000)) return;
   try {
+    const ahora = new Date(), lista = avisos_();
     let borrado = false;
-    avisos_().forEach(function (a) { if (revisarAviso_(a, new Date())) borrado = true; });
+    lista.forEach(function (a) { if (revisarAviso_(a, ahora)) borrado = true; });
+    sortearNoche_(borrado ? avisos_() : lista, ahora);
     if (borrado) asegurarAvisos_();
   } finally { lock.releaseLock(); }
 }
 function revisarAviso_(a, ahora) {
-  const hoy = Utilities.formatDate(ahora, a.tz, 'yyyy-MM-dd'), h = Number(Utilities.formatDate(ahora, a.tz, 'H'));
+  const hoy = Utilities.formatDate(ahora, a.tz, 'yyyy-MM-dd'), min = minutos_(ahora, a.tz);
   const est = estadoAviso_(a.id), salen = [];
-  if (h >= 7 && h < 13 && est.m !== hoy) {
+  if (min >= 420 && min < 780 && est.m !== hoy) {          // reporte: en la mañana
     est.m = hoy;
     if (a.r && tocaAvisoReckly(a.r.d, hoy, a.r.q)) salen.push([a.r.b, 43200]);
-    a.t.forEach(function (x) { if (tocaAvisoReckly(x.d, hoy)) salen.push([x.b, 43200]); });
   }
-  if (a.h && h >= a.h && h < 22 && est.n !== hoy) { est.n = hoy; salen.push([a.n, 5400]); }
+  if (min >= 990 && min < 1260 && est.t !== hoy) {         // fecha límite de pago: hacia las 5 p. m.
+    est.t = hoy;
+    a.t.forEach(function (x) { if (tocaAvisoReckly(x.d, hoy)) salen.push([x.b, 21600]); });
+  }
+  // Recordatorio: a la hora sorteada (o en el respaldo). Si el teléfono está apagado, vence a las 10 p. m.
+  const yaToca = est.pd === hoy && ahora.getTime() >= est.p - 960000;
+  if (a.h && min >= 1140 && min < 1320 && est.n !== hoy && (yaToca || min >= 1270)) { est.n = hoy; salen.push([a.n, Math.max(900, (1320 - min) * 60)]); }
   if (!salen.length) return false;
   guardarEstadoAviso_(a.id, est);     // antes de enviar: si algo falla, no se repite
   let fuera = false;
