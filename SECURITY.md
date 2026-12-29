@@ -310,7 +310,7 @@ Controles:
   - **Bandejas sueltas (instaladas antes)**: conservan `https://www.googleapis.com/auth/spreadsheets`, porque Apps Script no puede usar `drive.file` sobre un archivo creado por otra app. Su código solo abre la hoja cuyo id envió Reckly. Actualizarlas no cambia su permiso ni pide autorizar de nuevo.
   - `https://www.googleapis.com/auth/script.scriptapp`: crear o quitar su propio activador.
   - El usuario autoriza una vez con el botón "🔑 Autorizar en Google" del paso 1 de ⚡ (abre la URL de la bandeja). Mientras no autorice, Google no ejecuta la bandeja y los botones rápidos tampoco funcionan: Reckly guarda `bandejaPorAutorizar`, lo muestra en ⚡ y en Ajustes, y lo recuerda con un aviso.
-- **Datos que Reckly envía** (acción `guardarRend`, con la clave): id de la hoja, zona horaria, día, y por cuenta su nombre, columna en Saldos, saldo actual, si suma al total y su tasa E.A.
+- **Datos que Reckly envía** (acción `guardarRend`, con la clave): id de la hoja, zona horaria, día, y por cuenta su nombre, columna en Saldos, saldo actual, si suma al total, su tasa E.A., la frecuencia de abono y la retención. Desde la v11, las cuentas del mismo banco se marcan con un número, no con el nombre del banco.
   - Se guardan en las Propiedades del script del proyecto **del propio usuario**.
   - Se envían solo cuando cambian (hash) y siempre con los intereses del día ya sumados.
   - Todo se valida en el script: formato del id y la zona, columnas entre 0 y 1024, saldos ≤ 1e12, tasas de 0 a 100, máximo 200 cuentas y 9 KB.

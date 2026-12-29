@@ -30,7 +30,7 @@
 <meta http-equiv="Permissions-Policy" content="camera=(), microphone=(), geolocation=(), payment=(), usb=()">
 
 <!-- Tema (claro / oscuro / automático): se aplica antes de pintar para que no haya parpadeo. -->
-<script src="tema.js?v=2026-12-23-57"></script>
+<script src="tema.js?v=2026-12-28-58"></script>
 <script src="https://accounts.google.com/gsi/client" async defer referrerpolicy="strict-origin-when-cross-origin"></script>
 <!-- Chart.js 4.5.1 servido desde este repositorio + Subresource Integrity (mismo hash publicado por cdnjs). -->
 <script src="vendor/chart.umd.min.js" integrity="sha512-WoViKhKD4qI2WruSZqv9+kvM4WfFhUMQCLN4QlDTt5aU56fLQy2gYoxWIqlEnXqJy/+Ac5q/hk1oWfqnMDhwMA=="></script>
@@ -435,7 +435,10 @@
   .range-tab.active, .range-tab-tc.active, .range-tab-cat.active, .range-tab-cattc.active{background:var(--solid); color:#fff; border-color:var(--solid);}
 
   .ret-row{margin-top:8px; border-top:1px solid var(--line); border-bottom:none;}
-  .ret-row .swlabel small{display:block; font-size:11px; font-weight:500; color:var(--ink-soft); margin-top:2px;}
+  .ret-bancos{display:flex; flex-wrap:wrap; gap:6px; margin-top:8px;}
+  .ret-bancos:empty{display:none;}
+  .ret-bancos button{border:1px solid var(--line); background:var(--card); color:var(--ink); border-radius:999px; padding:7px 13px; font-size:12.5px; font-weight:600; cursor:pointer;}
+  .ret-bancos button.sel{border-color:var(--mint-ink); background:var(--mint-soft); color:var(--mint-ink);}
   /* ===== Tema: claro, oscuro o automático (Ajustes › Tema). tema.js pone data-tema en <html>. ===== */
   html{color-scheme:light;}
   .tema-bloque{border:1px solid var(--line); background:var(--card); border-radius:11px; padding:12px 13px; margin-bottom:8px;}
@@ -680,7 +683,7 @@
     <a class="guide-link" href="privacidad.html" target="_blank" rel="noopener" style="text-decoration:none;">🔏 Política de privacidad <span>›</span></a>
     <button class="guide-link" id="btnDisconnectGoogle" style="color:var(--down);">🔌 Desconectar Google Drive <span>›</span></button>
 
-    <div id="appBuild" data-build="2026-12-23-57" style="font-size:11px; color:var(--ink-soft); margin:14px 0 10px;">Reckly · build 2026-12-23-57</div>
+    <div id="appBuild" data-build="2026-12-28-58" style="font-size:11px; color:var(--ink-soft); margin:14px 0 10px;">Reckly · build 2026-12-28-58</div>
     <div class="sheet-actions">
       <button class="btn primary" id="cancelSettings">Cerrar</button>
     </div>
@@ -1011,15 +1014,23 @@
         <label for="inRendDia" id="lblRendDia" style="margin-top:12px;">Día del abono</label>
         <select id="inRendDia"></select>
       </div>
-      <div class="swrow ret-row">
-        <span class="swlabel">Descontar retención en la fuente<small>El banco descuenta un % de cada abono de intereses</small></span>
-        <div class="swtoggle" id="swRetencion"><div class="knob"></div></div>
+      <div class="rend-nota" id="rendNota"></div>
+      <label style="margin-top:14px;">Retención en la fuente</label>
+      <div class="tema-seg" id="retSeg" role="radiogroup" aria-label="Retención en la fuente">
+        <button type="button" data-ret="auto" role="radio">Automática</button>
+        <button type="button" data-ret="siempre" role="radio">Siempre</button>
+        <button type="button" data-ret="no" role="radio">Ninguna</button>
+      </div>
+      <div id="retBancoWrap">
+        <label for="inRetBanco" style="margin-top:12px;">¿De qué banco es?</label>
+        <input type="text" id="inRetBanco" placeholder="Ej. Nu" autocomplete="off" maxlength="30">
+        <div class="ret-bancos" id="retBancos"></div>
       </div>
       <div id="retWrap" style="display:none;">
-        <label for="inRet">Retención (%)</label>
+        <label for="inRet" style="margin-top:12px;">Retención (%)</label>
         <input type="text" id="inRet" class="num-input" placeholder="7" inputmode="decimal" autocomplete="off" maxlength="5" value="7">
       </div>
-      <div class="rend-nota" id="rendNota"></div>
+      <div class="rend-nota" id="retNota"></div>
     </div>
     <div class="swrow">
       <span class="swlabel">Programar movimientos automáticos</span>
@@ -1409,7 +1420,7 @@
 
 <!-- "?v=" con la versión: cuando hay una versión nueva, el navegador descarga el app.js nuevo
      en lugar de usar el guardado en caché. Debe coincidir con data-build de #appBuild. -->
-<script src="reporte.js?v=2026-12-23-57"></script>
-<script src="app.js?v=2026-12-23-57"></script>
+<script src="reporte.js?v=2026-12-28-58"></script>
+<script src="app.js?v=2026-12-28-58"></script>
 </body>
 </html>

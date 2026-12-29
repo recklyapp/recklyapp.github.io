@@ -673,14 +673,32 @@
     let dia = Math.round(Number(r.dia));
     if(frec === 'semanal') dia = dia >= 0 && dia <= 6 ? dia : 1;
     else dia = dia >= 1 && dia <= 31 ? dia : 1;
-    const ret = Number(r.ret);
-    return { ea, frec, dia, ancla: DIA_RE.test(r.ancla || '') ? r.ancla : '', ret: Number.isFinite(ret) && ret > 0 && ret <= 50 ? ret : 0 };
+    // Retención: auto = según el tope legal (sumando las cuentas del mismo banco); si no, ret% siempre (0 = ninguna).
+    const auto = r.auto === true;
+    const ret = auto ? RET_LEGAL : Number(r.ret);
+    return { ea, frec, dia, ancla: DIA_RE.test(r.ancla || '') ? r.ancla : '', ret: Number.isFinite(ret) && ret > 0 && ret <= 50 ? ret : 0,
+      auto, banco: auto ? cleanText(r.banco, 30).trim() : '' };
   }
-  // Interés que llega a la cuenta: el bruto menos la retención en la fuente (si la cuenta la tiene).
-  function interesNeto(bruto, ret){
-    bruto = redondear2(bruto || 0);
-    const r = Number(ret) > 0 ? Number(ret) : 0;
-    return r ? redondear2(bruto - redondear2(bruto * r / 100)) : bruto;
+  const RET_LEGAL = 7; // % de retención sobre intereses de cuentas de ahorro en Colombia
+  const claveBanco = r => r && r.auto && r.banco ? r.banco.toLowerCase() : '';
+  // Punto de partida del cálculo de intereses: {d: día, p: ganado sin abonar, g: parte de p con retención}.
+  function sanitizeRendBase(b){
+    if(!b || typeof b !== 'object' || !DIA_RE.test(b.d || '')) return null;
+    const n = v => { v = Number(v); return Number.isFinite(v) && v > 0 && v <= MAX_AMOUNT ? v : 0; };
+    return { d: b.d, p: n(b.p), g: n(b.g) };
+  }
+  // --- Fórmulas autónomas: la bandeja usa exactamente este mismo código ---
+  // Tasa de un día equivalente a la E.A., con 8 decimales como la aplica el banco (comprobado con saldos reales de Nu).
+  function tasaDiaReckly(ea){ return Math.round((Math.pow(1 + ea / 100, 1 / 365) - 1) * 1e8) / 1e8; }
+  // Interés diario desde el que hay retención en la fuente: 0,055 UVT del año del abono.
+  function topeRetReckly(dia){
+    var uvt = {2025: 49799, 2026: 52374, 2027: 55673}, y = Number(String(dia).slice(0, 4));
+    return 0.055 * (uvt[y] || (y < 2025 ? uvt[2025] : uvt[2027]));
+  }
+  // Lo que llega a la cuenta: lo ganado menos la retención sobre la parte gravada.
+  function abonoReckly(ganado, gravado, ret){
+    var r = function(n){ return Math.round((Number(n) || 0) * 100) / 100; };
+    return r(r(ganado) - (Number(ret) > 0 ? r(r(gravado) * ret / 100) : 0));
   }
   // Primer día de abono DESPUÉS de "desde" (AAAA-MM-DD). Función autónoma (sin variables
   // de afuera): la bandeja usa exactamente este mismo código para los intereses de cada noche.
@@ -736,6 +754,8 @@
         rendDia: DIA_RE.test(c.rendDia || '') ? c.rendDia : dayKey(new Date(safeDate(c.lastAccrual))),
         // Interés ganado que todavía no se abona (frecuencias distintas de "cada día") y día del próximo abono.
         rendPend: Number.isFinite(rendPend) && rendPend > 0 && rendPend <= MAX_AMOUNT ? rendPend : 0,
+        rendGrav: Number.isFinite(Number(c.rendGrav)) && Number(c.rendGrav) > 0 && Number(c.rendGrav) <= MAX_AMOUNT ? Number(c.rendGrav) : (c.rendGrav === undefined && rendimiento && rendimiento.ret && rendPend > 0 && rendPend <= MAX_AMOUNT ? rendPend : 0),
+        rendBase: sanitizeRendBase(c.rendBase),
         rendProx: DIA_RE.test(c.rendProx || '') ? c.rendProx : '',
         rendHist: sanitizeRendHist(c.rendHist),
         // Correcciones del saldo actual hechas al editar la cuenta ([día, diferencia]).
@@ -1348,53 +1368,102 @@
   //   anterior, con la tasa diaria equivalente a la E.A.: (1 + EA)^(1/365) − 1.
   // - No se registra como movimiento: se suma al saldo inicial (saldoBase). Cada abono se
   //   anota en rendHist ([día, monto]) para que la gráfica muestre la evolución día a día.
-  // - Si la app estuvo cerrada varios días, al abrirla se acreditan todos los días que
-  //   faltaban, cada uno sobre el saldo correcto de ese día.
+  // - Siempre se recalcula desde el punto de partida de cada cuenta (rendBase): si un
+  //   movimiento llega tarde (atajo, automático), se edita o se borra, los intereses de
+  //   esos días se corrigen solos. rendBase avanza al ajustar el saldo o cambiar la tasa,
+  //   porque lo anterior ya quedó cerrado con las condiciones de entonces.
+  // - Retención automática: un día se descuenta si los intereses de todas las cuentas del
+  //   mismo banco llegan al tope legal de ese día.
   function sumarDias(key, n){
     const [y, m, d] = key.split('-').map(Number);
     return dayKey(new Date(y, m - 1, d + n));
   }
+  const DIAS_RECALCULO = 400;
+  function fijarBaseRend(c){ c.rendBase = { d: c.rendDia, p: c.rendPend || 0, g: c.rendGrav || 0 }; }
   function accrueInterest(){
     const hoy = dayKey(new Date());
     let cambio = false, abono = false;
+    const lista = [];
     data.cuentas.forEach(c=>{
-      if(!DIA_RE.test(c.rendDia || '')){ c.rendDia = hoy; cambio = true; return; }
+      if(!DIA_RE.test(c.rendDia || '')){ c.rendDia = hoy; cambio = true; }
       // Sin rendimiento, la fecha sigue a "hoy": si se activa después, cuenta desde ese día.
       if(!c.rendimiento){ if(c.rendDia !== hoy){ c.rendDia = hoy; cambio = true; } return; }
-      if(c.rendDia >= hoy) return;
-      const r = c.rendimiento;
-      const tasaDia = Math.pow(1 + r.ea / 100, 1 / 365) - 1;
-      const movs = data.movimientos.filter(m=>m.cuenta === c.nombre).map(m=>[dayKey(m.fecha), m.tipo === 'Ingreso' ? m.monto : -m.monto]);
-      // Cada día se GANA el interés del saldo de ese día; se ABONA el día que toca según la frecuencia.
-      if(!DIA_RE.test(c.rendProx || '') || c.rendProx <= c.rendDia) c.rendProx = proxAbonoReckly(c.rendDia, r.frec, r.dia, r.ancla);
-      let dia = c.rendDia, vueltas = 0;
-      while(dia < hoy && vueltas++ < 3700){
-        const siguiente = sumarDias(dia, 1);
-        let saldo = c.saldoBase;            // saldo al cierre de "dia" (sin lo ganado y aún no abonado)
-        movs.forEach(([k, v])=>{ if(k <= dia) saldo += v; });
+      if(c.rendDia > hoy) return; // el reloj del teléfono está atrasado: no se toca nada
+      if(!c.rendBase || c.rendBase.d > c.rendDia){ fijarBaseRend(c); cambio = true; }
+      const r = c.rendimiento, b = c.rendBase;
+      lista.push({ c, r, b, banco: claveBanco(r), tasa: tasaDiaReckly(r.ea), porDia: {}, i: 0, mov: 0,
+        base: redondear2(c.saldoBase - c.rendHist.reduce((s, [k, v])=>k > b.d ? s + v : s, 0)),
+        hist: c.rendHist.filter(([k])=>k <= b.d), p: b.p, g: b.g, x: proxAbonoReckly(b.d, r.frec, r.dia, r.ancla), nb: b });
+    });
+    if(!lista.length){ if(cambio) save(); return false; }
+    const porNombre = new Map(lista.map(x=>[x.c.nombre, x]));
+    data.movimientos.forEach(m=>{
+      const x = porNombre.get(m.cuenta);
+      if(x){ const k = dayKey(m.fecha); x.porDia[k] = (x.porDia[k] || 0) + (m.tipo === 'Ingreso' ? m.monto : -m.monto); }
+    });
+    lista.forEach(x=>{ x.dias = Object.keys(x.porDia).sort(); });
+    const corte = sumarDias(hoy, -DIAS_RECALCULO);
+    let dia = lista.reduce((a, x)=>x.b.d < a ? x.b.d : a, hoy), vueltas = 0;
+    while(dia < hoy && vueltas++ < 3700){
+      const siguiente = sumarDias(dia, 1), tope = topeRetReckly(siguiente), bancos = {};
+      lista.forEach(x=>{
+        const activo = dia >= x.b.d;
+        x.hoyGana = 0;
+        if(!activo && !x.banco) return;
+        while(x.i < x.dias.length && x.dias[x.i] <= dia){ x.mov += x.porDia[x.dias[x.i]]; x.i++; }
+        // Saldo al cierre de "dia", sin lo ganado y aún no abonado. Antes de su punto de
+        // partida, la cuenta solo cuenta para el tope de su banco.
+        let saldo = x.mov + (activo ? x.base : x.c.saldoBase - x.c.rendHist.reduce((s, [k, v])=>k > dia ? s + v : s, 0));
         // Un ajuste hecho después de "dia" no existía ese día: no genera interés retroactivo.
-        (c.ajusteHist || []).forEach(([k, v])=>{ if(k > dia) saldo -= v; });
-        if(saldo > 0) c.rendPend = (c.rendPend || 0) + saldo * tasaDia; // un saldo negativo no rinde
-        if(siguiente >= c.rendProx){
-          const interes = interesNeto(c.rendPend, r.ret);
+        (x.c.ajusteHist || []).forEach(([k, v])=>{ if(k > dia) saldo -= v; });
+        if(saldo > 0) x.hoyGana = saldo * x.tasa; // un saldo negativo no rinde
+        if(x.banco) bancos[x.banco] = (bancos[x.banco] || 0) + x.hoyGana;
+      });
+      lista.forEach(x=>{
+        if(dia < x.b.d) return;
+        if(x.nb.d < corte && dia >= corte) x.nb = { d: dia, p: x.p, g: x.g };
+        x.p += x.hoyGana;
+        if(x.r.ret && (!x.r.auto || (x.banco ? bancos[x.banco] : x.hoyGana) >= tope)) x.g += x.hoyGana;
+        if(siguiente >= x.x){
+          const interes = abonoReckly(x.p, x.g, x.r.ret);
           if(interes > 0){
-            c.saldoBase = redondear2(c.saldoBase + interes);
-            c.rendHist.push([siguiente, interes]);
-            abono = true;
+            x.base = redondear2(x.base + interes);
+            x.hist.push([siguiente, interes]);
+            x.p = 0; x.g = 0;
           }
-          c.rendPend = 0;
-          c.rendProx = proxAbonoReckly(siguiente, r.frec, r.dia, r.ancla);
+          x.x = proxAbonoReckly(siguiente, x.r.frec, x.r.dia, x.r.ancla);
         }
-        dia = siguiente;
-      }
-      c.rendDia = hoy;
-      if(c.rendHist.length > MAX_REND_HIST) c.rendHist = c.rendHist.slice(-MAX_REND_HIST);
-      cambio = true;
+      });
+      dia = siguiente;
+    }
+    lista.forEach(x=>{
+      const c = x.c;
+      if(c.saldoBase !== x.base) abono = true;
+      if(abono || c.rendDia !== hoy || c.rendPend !== x.p || c.rendGrav !== x.g || c.rendProx !== x.x || c.rendBase !== x.nb) cambio = true;
+      c.saldoBase = x.base; c.rendHist = x.hist.slice(-MAX_REND_HIST);
+      c.rendPend = x.p; c.rendGrav = x.g; c.rendProx = x.x; c.rendDia = hoy; c.rendBase = x.nb;
     });
     if(cambio) save();
     // La hoja de Google recibe los saldos nuevos en la próxima sincronización.
     if(abono) marcarSaldosSheet();
     return abono;
+  }
+  // Intereses de un día que ganan hoy las cuentas de un banco (para el tope de la retención).
+  function interesDiaBanco(banco, exceptoId){
+    const k = String(banco || '').trim().toLowerCase();
+    let total = 0, n = 0;
+    if(k) data.cuentas.forEach(c=>{
+      if(c.id === exceptoId || claveBanco(c.rendimiento) !== k) return;
+      total += Math.max(0, saldoCuenta(c.nombre)) * tasaDiaReckly(c.rendimiento.ea); n++;
+    });
+    return { total, n };
+  }
+  function retieneHoy(c){
+    const r = c.rendimiento;
+    if(!r || !r.ret) return false;
+    if(!r.auto) return true;
+    const total = r.banco ? interesDiaBanco(r.banco).total : Math.max(0, saldoCuenta(c.nombre)) * tasaDiaReckly(r.ea);
+    return total >= topeRetReckly(sumarDias(dayKey(new Date()), 1));
   }
   // Si la app queda abierta al pasar la medianoche, el abono se hace en ese momento.
   setInterval(()=>{
@@ -1650,6 +1719,7 @@
   }
 
   function render(){
+    accrueInterest(); // si cambió un movimiento de días anteriores, sus intereses se corrigen aquí
     const total = data.cuentas.filter(c=>c.incluirTotal).reduce((a,c)=>a+saldoCuenta(c.nombre),0);
     document.getElementById('totalSaldo').textContent = settings.ocultar ? '•••••••' : fmt(total);
     document.getElementById('cuentasCount').textContent =
@@ -2463,7 +2533,8 @@
   // v8: respeta la frecuencia de abono de cada cuenta (diaria, semanal, mensual…).
   // v10: dos claves. La del enlace del atajo solo registra y ve la lista de cuentas; leer,
   // borrar y enviar saldos exige la clave de la app, que nunca sale de Reckly.
-  const BANDEJA_VERSION = 10;
+  // v11: retención automática según el tope legal, sumando las cuentas del mismo banco.
+  const BANDEJA_VERSION = 11;
   let avisoVersionBandeja = false;
   let avisoAutorizarBandeja = false;
 
@@ -2490,7 +2561,7 @@ const TZ_RE = /^[A-Za-z][A-Za-z0-9_+\\/-]{1,59}$/;
 const FRECS_ = ['diaria', 'semanal', 'quincenal', 'mensual', 'trimestral', 'semestral', 'anual'];
 
 // Próximo día de abono de intereses (mismo cálculo que hace Reckly en el teléfono).
-${proxAbonoReckly.toString()}
+${[proxAbonoReckly, tasaDiaReckly, topeRetReckly, abonoReckly].map(f=>f.toString()).join('\n')}
 
 // Reckly envía el estado cada vez que cambia un saldo (y al menos una vez al día).
 function guardarRend_(p) {
@@ -2518,7 +2589,9 @@ function guardarRend_(p) {
       k: DIA_RE.test(String(c.k || '')) ? String(c.k) : '',
       p: isFinite(pe) && pe > 0 && pe < 1e12 ? pe : 0,
       x: DIA_RE.test(String(c.x || '')) ? String(c.x) : '',
-      r: isFinite(Number(c.r)) && Number(c.r) > 0 && Number(c.r) <= 50 ? Number(c.r) : 0 });
+      r: isFinite(Number(c.r)) && Number(c.r) > 0 && Number(c.r) <= 50 ? Number(c.r) : 0,
+      g: isFinite(Number(c.g)) && Number(c.g) > 0 && Number(c.g) < 1e12 ? Number(c.g) : 0,
+      a: c.a === 1 ? 1 : 0, b: Number.isInteger(c.b) && c.b > 0 && c.b <= MAX_CUENTAS ? c.b : 0 });
   }
   const previo = rend_();
   const r = { activo: true, sheetId: sheetId, tz: tz, dia: dia, cuentas: cuentas, ultimo: previo ? previo.ultimo || null : null };
@@ -2585,19 +2658,25 @@ function procesarRend_() {
   });
   let dia = r.dia, vueltas = 0, interes = 0;
   while (dia < hoy && vueltas++ < MAX_DIAS_REND) {
-    const siguiente = diaMas_(dia);
-    r.cuentas.forEach(function (c) {
+    const siguiente = diaMas_(dia), tope = topeRetReckly(siguiente), bancos = {};
+    const gana = r.cuentas.map(function (c) {
+      if (!(c.e > 0)) return 0;
+      let saldo = c.s;                       // saldo al cierre de "dia" (sin lo ganado y aún no abonado)
+      pend.forEach(function (m) { if (m.n === c.n && m.d <= dia) saldo += m.v; });
+      const g = saldo > 0 ? saldo * tasaDiaReckly(c.e) : 0;
+      if (c.b) bancos[c.b] = (bancos[c.b] || 0) + g;
+      return g;
+    });
+    r.cuentas.forEach(function (c, i) {
       if (!(c.e > 0)) return;
       const f = c.f || 'diaria';
       if (!DIA_RE.test(c.x || '') || c.x <= dia) c.x = proxAbonoReckly(dia, f, c.d, c.k);
-      let saldo = c.s;                       // saldo al cierre de "dia" (sin lo ganado y aún no abonado)
-      pend.forEach(function (m) { if (m.n === c.n && m.d <= dia) saldo += m.v; });
-      if (saldo > 0) c.p = (c.p || 0) + saldo * (Math.pow(1 + c.e / 100, 1 / 365) - 1);
+      c.p = (c.p || 0) + gana[i];
+      // Retención: siempre, o solo si los intereses del día en ese banco llegan al tope legal.
+      if (c.r > 0 && (!c.a || (c.b ? bancos[c.b] : gana[i]) >= tope)) c.g = (c.g || 0) + gana[i];
       if (siguiente >= c.x) {                // hoy toca abonar lo ganado
-        const bruto = red_(c.p || 0);
-        const i = c.r > 0 ? red_(bruto - red_(bruto * c.r / 100)) : bruto;   // menos retención en la fuente
-        if (i > 0) { c.s = red_(c.s + i); interes += i; }
-        c.p = 0;
+        const n = abonoReckly(c.p, c.g, c.r);
+        if (n > 0) { c.s = red_(c.s + n); interes += n; c.p = 0; c.g = 0; }
         c.x = proxAbonoReckly(siguiente, f, c.d, c.k);
       }
     });
@@ -3302,7 +3381,7 @@ function salida_(obj) {
       bandejaVersionVista = Number(j.version) || 1;
       if(bandejaVersionVista < BANDEJA_VERSION && !avisoVersionBandeja){
         avisoVersionBandeja = true;
-        setTimeout(()=>showToast('🔒 Tu bandeja tiene una mejora de seguridad: entra a Ajustes › ⚡ Botones rápidos y toca "Actualizar mi bandeja"'), 2600);
+        setTimeout(()=>showToast('⚡ Tu bandeja tiene una mejora: entra a Ajustes › ⚡ Botones rápidos y toca "Actualizar mi bandeja"'), 2600);
       }
       if(settings.bandejaPorAutorizar){ settings.bandejaPorAutorizar = false; saveSettingsLS(); }
       leerEstadoNocturno(j);
@@ -3450,6 +3529,7 @@ function salida_(obj) {
   }
   function estadoRend(){
     if(accrueInterest()) render(); // el estado siempre sale con los intereses de hoy ya sumados
+    const bancos = [...new Set(data.cuentas.map(c=>claveBanco(c.rendimiento)).filter(Boolean))];
     return {
       sheetId: settings.sheetId, tz: zonaHoraria(), dia: dayKey(new Date()),
       cuentas: data.cuentas.slice(0, 200).map(c=>({
@@ -3465,7 +3545,12 @@ function salida_(obj) {
         k: c.rendimiento ? (c.rendimiento.ancla || '') : '',
         p: Math.round((c.rendPend || 0) * 1e6) / 1e6,
         x: DIA_RE.test(c.rendProx || '') ? c.rendProx : '',
-        r: c.rendimiento ? Number(c.rendimiento.ret) || 0 : 0   // retención en la fuente (bandeja v9)
+        // Retención (bandeja v9). v11: g = parte ya gravada de p, a = automática, b = número del
+        // banco (no su nombre). Una bandeja anterior no conoce el tope: recibe lo que toca hoy.
+        r: c.rendimiento && (bandejaVersionVista >= 11 || retieneHoy(c)) ? Number(c.rendimiento.ret) || 0 : 0,
+        g: Math.round((c.rendGrav || 0) * 1e6) / 1e6,
+        a: c.rendimiento && c.rendimiento.auto ? 1 : 0,
+        b: bancos.indexOf(claveBanco(c.rendimiento)) + 1
       }))
     };
   }
@@ -3874,7 +3959,7 @@ function salida_(obj) {
     setSwitch('swRendimiento', false);
     setSwitch('swProgramar', false);
     document.getElementById('fieldEA').style.display = 'none';
-    ponerRetencion(0);
+    ponerRetencion(null);
     ponerFrecuenciaRend('diaria', 1);
     document.getElementById('rendNota').textContent = '';
     document.getElementById('automaticosSection').style.display = 'none';
@@ -3893,20 +3978,56 @@ function salida_(obj) {
   };
 
   // --- Retención en la fuente sobre los intereses (solo con rendimiento activo) ---
-  function ponerRetencion(ret){
-    const on = Number(ret) > 0;
-    setSwitch('swRetencion', on);
-    document.getElementById('retWrap').style.display = on ? 'block' : 'none';
-    document.getElementById('inRet').value = on ? mostrarTasa(ret) : '7';
+  // Automática (según el tope legal) · Siempre (un % fijo) · Sin retención.
+  let retModo = 'auto';
+  function pintarRetencion(){
+    document.querySelectorAll('#retSeg button').forEach(b=>{
+      const on = b.dataset.ret === retModo;
+      b.classList.toggle('sel', on); b.setAttribute('aria-checked', on ? 'true' : 'false');
+    });
+    document.getElementById('retWrap').style.display = retModo === 'siempre' ? 'block' : 'none';
+    document.getElementById('retBancoWrap').style.display = retModo === 'auto' ? 'block' : 'none';
+    // Bancos ya usados en otras cuentas: se eligen con un toque.
+    const actual = document.getElementById('inRetBanco').value.trim().toLowerCase();
+    const bancos = new Map();
+    data.cuentas.forEach(c=>{ const k = claveBanco(c.rendimiento); if(k && !bancos.has(k)) bancos.set(k, c.rendimiento.banco); });
+    const box = document.getElementById('retBancos');
+    box.innerHTML = '';
+    bancos.forEach((nombre, k)=>{
+      const b = document.createElement('button');
+      b.type = 'button'; b.textContent = nombre; b.className = k === actual ? 'sel' : '';
+      b.onclick = ()=>{ document.getElementById('inRetBanco').value = nombre; pintarRetencion(); actualizarNotaRend(); };
+      box.appendChild(b);
+    });
   }
-  document.getElementById('swRetencion').onclick = ()=>{
-    const on = !isOn('swRetencion');
-    setSwitch('swRetencion', on);
-    document.getElementById('retWrap').style.display = on ? 'block' : 'none';
-    if(on && !document.getElementById('inRet').value) document.getElementById('inRet').value = '7';
-    actualizarNotaRend();
-  };
+  function ponerRetencion(r){
+    retModo = !r || r.auto ? 'auto' : (r.ret > 0 ? 'siempre' : 'no');
+    document.getElementById('inRet').value = retModo === 'siempre' ? mostrarTasa(r.ret) : String(RET_LEGAL);
+    document.getElementById('inRetBanco').value = r && r.auto ? r.banco || '' : '';
+    pintarRetencion();
+  }
+  document.querySelectorAll('#retSeg button').forEach(b=>{
+    b.onclick = ()=>{ retModo = b.dataset.ret; pintarRetencion(); actualizarNotaRend(); };
+  });
   document.getElementById('inRet').addEventListener('input', actualizarNotaRend);
+  document.getElementById('inRetBanco').addEventListener('input', ()=>{ pintarRetencion(); actualizarNotaRend(); });
+  document.getElementById('inEA').addEventListener('input', actualizarNotaRend);
+  document.getElementById('inCuentaSaldo').addEventListener('input', actualizarNotaRend);
+  // Explica en una frase qué pasará con la retención de esta cuenta.
+  function textoRetencion(){
+    if(retModo === 'no') return '';
+    if(retModo === 'siempre'){
+      const ret = tasaValue(document.getElementById('inRet'));
+      return isFinite(ret) && ret > 0 && ret <= 50 ? 'A cada abono se le descuenta el ' + formatearTasa(String(redondear2(ret))) + '% de retención.' : '';
+    }
+    const ea = tasaValue(document.getElementById('inEA'));
+    const banco = cleanText(document.getElementById('inRetBanco').value, 30).trim();
+    const tope = topeRetReckly(sumarDias(dayKey(new Date()), 1));
+    const otras = interesDiaBanco(banco, editingCuentaId);
+    const total = otras.total + (isFinite(ea) && ea > 0 ? Math.max(0, currencyValue(document.getElementById('inCuentaSaldo')) || 0) * tasaDiaReckly(ea) : 0);
+    return 'Se descuenta el ' + RET_LEGAL + '% solo los días en que ' + (otras.n ? 'tus ' + (otras.n + 1) + ' cuentas de ' + banco + ' ganan juntas ' : 'esta cuenta gana ')
+      + fmt(Math.round(tope)) + ' o más de intereses (tope legal). Hoy: ' + fmt(Math.round(total)) + ', ' + (total >= tope ? 'sí se descuenta.' : 'no se descuenta.');
+  }
 
   // --- Frecuencia de abono de intereses en el formulario de la cuenta ---
   document.getElementById('inRendFrec').innerHTML = REND_FRECUENCIAS.map(f=>`<option value="${f.v}">${f.t}</option>`).join('');
@@ -3949,6 +4070,7 @@ function salida_(obj) {
   // Muestra cuándo será el próximo abono (y lo ganado que falta por abonar, al editar).
   function actualizarNotaRend(){
     const nota = document.getElementById('rendNota');
+    document.getElementById('retNota').textContent = isOn('swRendimiento') ? textoRetencion() : '';
     if(!isOn('swRendimiento')){ nota.textContent = ''; return; }
     const { frec, dia } = leerFrecuenciaRend();
     const hoy = dayKey(new Date());
@@ -3959,11 +4081,7 @@ function salida_(obj) {
     let txt = frec === 'diaria'
       ? 'Los intereses se suman cada medianoche.'
       : 'Cada día ganas intereses sobre tu saldo y se suman juntos el día del abono. Próximo abono: ' + fechaLargaDia(prox) + '.';
-    if(isOn('swRetencion')){
-      const ret = tasaValue(document.getElementById('inRet'));
-      if(isFinite(ret) && ret > 0 && ret <= 50) txt += ' A cada abono se le descuenta el ' + formatearTasa(String(redondear2(ret))) + '% de retención en la fuente.';
-    }
-    const pend = c && r ? interesNeto(c.rendPend, r.ret) : 0;
+    const pend = c && r ? abonoReckly(c.rendPend, c.rendGrav, r.ret) : 0;
     if(pend > 0) txt += mismo
       ? ' Llevas ' + fmt(pend) + ' ganados que aún no se han sumado.'
       : ' Al guardar, los ' + fmt(pend) + ' que llevas ganados se suman hoy.';
@@ -4078,7 +4196,7 @@ function salida_(obj) {
     setSwitch('swRendimiento', !!c.rendimiento);
     document.getElementById('fieldEA').style.display = c.rendimiento ? 'block' : 'none';
     document.getElementById('inEA').value = c.rendimiento ? mostrarTasa(c.rendimiento.ea) : '';
-    ponerRetencion(c.rendimiento ? c.rendimiento.ret : 0);
+    ponerRetencion(c.rendimiento);
     ponerFrecuenciaRend(c.rendimiento ? c.rendimiento.frec : 'diaria', c.rendimiento ? c.rendimiento.dia : 1);
     actualizarNotaRend();
     pendingAutomaticos = JSON.parse(JSON.stringify(c.automaticos || []));
@@ -4090,6 +4208,10 @@ function salida_(obj) {
     toggleOverlay('overlayCuenta', true);
   }
   document.getElementById('cancelCuenta').onclick = ()=>toggleOverlay('overlayCuenta', false);
+
+  // Las cuentas con retención automática dependen unas de otras: si cambia una, lo ya
+  // calculado de las demás queda cerrado con las condiciones que tenían.
+  function fijarBasesAuto(){ data.cuentas.forEach(o=>{ if(o.rendimiento && o.rendimiento.auto) fijarBaseRend(o); }); }
 
   document.getElementById('saveCuenta').onclick = ()=>{
     const nombre = document.getElementById('inCuentaNombre').value.trim();
@@ -4111,7 +4233,10 @@ function salida_(obj) {
     const { frec: rendFrec, dia: rendDiaAbono } = leerFrecuenciaRend();
     const hoyRend = dayKey(new Date());
     let retencion = 0;
-    if(tieneRend && isOn('swRetencion')){
+    const retAuto = tieneRend && retModo === 'auto';
+    const retBanco = retAuto ? cleanText(document.getElementById('inRetBanco').value, 30).trim() : '';
+    if(retAuto) retencion = RET_LEGAL;
+    else if(tieneRend && retModo === 'siempre'){
       retencion = tasaValue(document.getElementById('inRet'));
       if(!isFinite(retencion) || retencion <= 0 || retencion > 50){ showToast('La retención debe estar entre 0,01% y 50%'); return; }
     }
@@ -4143,14 +4268,20 @@ function salida_(obj) {
       const cambioFrec = !antes || antes.frec !== rendFrec || antes.dia !== rendDiaAbono;
       // Lo ganado y aún no abonado se suma hoy si se apaga el rendimiento o cambia la frecuencia.
       if((!tieneRend || cambioFrec) && redondear2(c.rendPend || 0) > 0){
-        const interes = interesNeto(c.rendPend, antes && antes.ret);
+        const interes = abonoReckly(c.rendPend, c.rendGrav, antes && antes.ret);
         c.saldoBase = redondear2(c.saldoBase + interes);
         c.rendHist = (c.rendHist || []).concat([[hoyRend, interes]]).slice(-MAX_REND_HIST);
       }
-      if(!tieneRend || cambioFrec){ c.rendPend = 0; c.rendProx = ''; }
-      c.rendimiento = tieneRend ? {ea: ea, frec: rendFrec, dia: rendDiaAbono, ancla: (!cambioFrec && antes && antes.ancla) || hoyRend, ret: retencion} : null;
+      if(!tieneRend || cambioFrec){ c.rendPend = 0; c.rendGrav = 0; c.rendProx = ''; }
+      c.rendimiento = tieneRend ? {ea: ea, frec: rendFrec, dia: rendDiaAbono, ancla: (!cambioFrec && antes && antes.ancla) || hoyRend, ret: retencion, auto: retAuto, banco: retBanco} : null;
       // Al activar el rendimiento, empieza a contar desde hoy (no desde la creación de la cuenta).
       if(tieneRend && !teniaRend) c.rendDia = hoyRend;
+      // Un saldo corregido a mano o unas condiciones nuevas cierran lo anterior: desde hoy se
+      // calcula con lo nuevo. En la retención automática, también para las otras cuentas.
+      const cambioCond = JSON.stringify(antes || null) !== JSON.stringify(c.rendimiento);
+      if(!tieneRend) c.rendBase = null;
+      else if(diferencia !== 0 || cambioCond || !c.rendBase) fijarBaseRend(c);
+      if(cambioCond) fijarBasesAuto();
       c.automaticos = automaticos;
       if(oldNombre !== nombre){
         // El nombre es la "llave" de la cuenta en todos los datos: se actualiza en todos lados.
@@ -4167,14 +4298,16 @@ function salida_(obj) {
       }
     } else {
       if(data.cuentas.some(c=>c.nombre.toLowerCase()===nombre.toLowerCase())){ showToast('Esa cuenta ya existe'); return; }
+      accrueInterest();
+      fijarBasesAuto();
       const saldo = currencyValue(document.getElementById('inCuentaSaldo'));
       data.cuentas.push({
         id: uid(), nombre, saldoBase: saldo, incluirTotal,
         emoji: selectedEmoji, color: selectedColor, oculto: false,
-        rendimiento: tieneRend ? {ea: ea, frec: rendFrec, dia: rendDiaAbono, ancla: hoyRend, ret: retencion} : null,
+        rendimiento: tieneRend ? {ea: ea, frec: rendFrec, dia: rendDiaAbono, ancla: hoyRend, ret: retencion, auto: retAuto, banco: retBanco} : null,
         automaticos,
         lastAccrual: new Date().toISOString(),
-        rendDia: hoyRend, rendPend: 0, rendProx: '', rendHist: [], ajusteHist: []
+        rendDia: hoyRend, rendPend: 0, rendGrav: 0, rendBase: tieneRend ? {d: hoyRend, p: 0, g: 0} : null, rendProx: '', rendHist: [], ajusteHist: []
       });
     }
     save();
@@ -4194,6 +4327,8 @@ function salida_(obj) {
       + (nPlanes ? ` y se cancelarán ${nPlanes} pago(s) de cuotas de tarjeta que se cobraban de esta cuenta` : '')
       + '.\n\nEsta acción no se puede deshacer (salvo restaurando una copia de seguridad).';
     if(!confirm(aviso)) return;
+    accrueInterest();
+    fijarBasesAuto();
     data.cuentas = data.cuentas.filter(x=>x.id!==editingCuentaId);
     data.movimientos = data.movimientos.filter(m=>m.cuenta!==c.nombre);
     // Los planes de cuotas que pagaba esta cuenta ya no tienen de dónde cobrar.
