@@ -416,8 +416,8 @@ La capa 4 se marca siempre como **datos no confiables** (por ejemplo, encerrada 
 
 **Actualizaciones automáticas (cómo funcionan):**
 - Al abrir la app, y al volver a ella (como mucho cada 15 min), Reckly descarga `index.html` con `cache: 'no-store'` y lee su `data-build`.
-- Si es más nueva, recarga con `?v=<build>` cuando es seguro: sin ventanas abiertas y sin sincronización en curso. Si no es seguro, marca "Nueva versión" en Ajustes.
-- Recargar no toca `localStorage`, así que los datos se conservan. Si el bloqueo está activo, la app vuelve a pedir el PIN.
+- Si es más nueva, recarga con `?v=<build>` cuando es seguro: sin ventanas abiertas y sin sincronización en curso. Si no es seguro, marca "Actualizar" en rojo en Ajustes. Si la app está bloqueada, espera al desbloqueo para no cortar Face ID ni el PIN.
+- Recargar no toca `localStorage`, así que los datos se conservan. Si la app estaba **desbloqueada**, sigue desbloqueada tras la recarga gracias a un pase en `sessionStorage` (`reckly-pase`): solo guarda la hora, sirve una vez, dura 30 s, solo vale en la misma ventana, visible y con `?v=`, y se anula al bloquear. Si estaba bloqueada, sigue pidiendo el PIN. **Riesgo aceptado:** quien pueda escribir en `sessionStorage` ya ejecuta código en la página y podría leer los datos sin pasar por el bloqueo.
 - Hay una protección contra bucles: si GitHub sigue sirviendo la versión vieja, no se reintenta durante 10 minutos.
 - Por esto `connect-src` incluye `'self'`: es la única petición a la propia página.
 

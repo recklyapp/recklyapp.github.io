@@ -342,7 +342,24 @@
     document.getElementById('lockBio').style.display = (c && c.webauthnId) ? 'flex' : 'none';
     document.getElementById('btnLockNow').style.display = c ? 'flex' : 'none';
   }
+  // Pase para actualizar: si Reckly estaba desbloqueada, la recarga de una actualización no
+  // vuelve a pedir el PIN. Sirve una sola vez, dura 30 s, solo en esta misma ventana y se
+  // anula al bloquear. No contiene el PIN ni nada derivado de él.
+  const PASE_KEY = 'reckly-pase';
+  function dejarPase(){
+    try{ if(leerLock() && !bloqueada) sessionStorage.setItem(PASE_KEY, String(Date.now())); }catch(e){}
+  }
+  function quitarPase(){ try{ sessionStorage.removeItem(PASE_KEY); }catch(e){} }
+  function usarPase(){
+    let t = 0;
+    try{ t = Number(sessionStorage.getItem(PASE_KEY)) || 0; }catch(e){}
+    quitarPase();
+    const edad = Date.now() - t;
+    return t > 0 && edad >= 0 && edad < 30000 && document.visibilityState === 'visible'
+      && new URLSearchParams(location.search).has('v');
+  }
   function bloquear(){
+    quitarPase();
     if(!leerLock()) return;
     bloqueada = true;
     bioConfirmadoHasta = 0;
@@ -617,7 +634,11 @@
 
   // Si el bloqueo está activo, la app arranca bloqueada (antes de mostrar cualquier dato).
   actualizarLockUI();
-  if(leerLock()){ bloquear(); programarBioAuto(); }
+  // La única excepción es la recarga de una actualización con la app ya desbloqueada.
+  if(leerLock()){
+    if(usarPase()) logSecurityEvent('unlock_update', 'Sigue desbloqueada tras actualizar');
+    else { bloquear(); programarBioAuto(); }
+  }
 
   function sanitizeAutomaticos(items){
     if(!Array.isArray(items)) return [];
@@ -6949,6 +6970,7 @@ function salida_(obj) {
     return m ? m[1] : '';
   }
   function recargarConVersion(build){
+    dejarPase();
     try{ sessionStorage.setItem(RECARGA_KEY, JSON.stringify({ build: build || BUILD_ACTUAL, t: Date.now() })); }catch(e){}
     location.replace(location.pathname + '?v=' + encodeURIComponent(build || BUILD_ACTUAL) + '&t=' + Date.now());
   }
@@ -6975,8 +6997,18 @@ function salida_(obj) {
     let previa = null;
     try{ previa = readJson(sessionStorage.getItem(RECARGA_KEY)); }catch(e){}
     if(previa && previa.build === nueva && Date.now() - previa.t < 10 * 60000){ marcarVersionPendiente(nueva); return false; }
+    return aplicarActualizacion(nueva, 0);
+  }
+  function aplicarActualizacion(nueva, intento){
+    // Bloqueada: espera a que la persona entre, para no cortar Face ID ni el PIN a medias.
+    if(bloqueada){ cuandoDesbloqueada('actualizar', ()=>aplicarActualizacion(nueva, 0)); return false; }
     // Nunca interrumpe: ni con una ventana abierta (formulario a medio llenar) ni sincronizando.
-    if(hayVentanaAbierta() || syncEnCurso){ marcarVersionPendiente(nueva); return false; }
+    if(hayVentanaAbierta()){ marcarVersionPendiente(nueva); return false; }
+    if(syncEnCurso){
+      marcarVersionPendiente(nueva);
+      if(intento < 10) setTimeout(()=>aplicarActualizacion(nueva, intento + 1), 3000);
+      return false;
+    }
     logSecurityEvent('actualizacion', 'Actualizando de ' + BUILD_ACTUAL + ' a ' + nueva);
     showToast('⬇️ Actualizando Reckly a la versión nueva…');
     setTimeout(()=>recargarConVersion(nueva), 700);
