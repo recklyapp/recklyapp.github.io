@@ -2222,6 +2222,10 @@
       b.classList.toggle('sel', on);
       b.setAttribute('aria-checked', on ? 'true' : 'false');
     });
+    // Solo en Samsung Internet, con tema claro y el teléfono en oscuro.
+    const ayudaSam = document.getElementById('temaSamsung');
+    if(ayudaSam) ayudaSam.hidden = !(document.documentElement.classList.contains('samsung')
+      && document.documentElement.getAttribute('data-tema') === 'claro' && (pref === 'claro' || !matchMedia('(prefers-color-scheme: dark)').matches));
     const nota = document.getElementById('temaNota');
     if(nota){
       const actual = document.documentElement.getAttribute('data-tema') === 'oscuro' ? 'oscuro' : 'claro';
@@ -2974,58 +2978,149 @@ function salida_(obj) {
   // y publicarlos. Ese token vive solo en memoria (nunca se guarda) y dura ~1 hora.
   const SCRIPT_API = 'https://script.googleapis.com/v1/';
   const SCRIPT_SCOPES = 'https://www.googleapis.com/auth/script.projects https://www.googleapis.com/auth/script.deployments';
-  const URL_AJUSTE_USUARIO = 'https://script.google.com/home/usersettings';
+  // Con varias cuentas en el teléfono, Google abre sus páginas en la PRIMERA cuenta, aunque
+  // Reckly use otra: el interruptor quedaba encendido en la cuenta equivocada. El selector
+  // de cuentas de Google obliga a elegir y lleva a la página ya con esa cuenta.
+  const conSelectorDeCuenta = url => 'https://accounts.google.com/AccountChooser?continue=' + encodeURIComponent(url);
+  const URL_AJUSTE_USUARIO = conSelectorDeCuenta('https://script.google.com/home/usersettings');
   const URL_API_CLOUD = 'https://console.cloud.google.com/apis/library/script.googleapis.com';
-  let tokenScript = null; // { token, vence } en memoria
+  let tokenScript = null; // { token, vence, drive } en memoria
   let tokenScriptCliente = null, onTokenScript = null, onTokenScriptError = null;
+  let promptScript = '';        // cómo pedir el permiso la próxima vez ('' = sin preguntar si ya se dio)
+  let pasoInstalacion = '';     // en qué paso va la instalación (para el detalle del error)
+  let falloInstalacion = null;  // último fallo, sin claves ni datos personales
+
+  // Android puede cerrar Reckly mientras el usuario está en la página del interruptor:
+  // se recuerda (30 minutos) para retomar la configuración donde iba.
+  const API_ABIERTA_KEY = 'reckly-api-abierta';
+  function abrirInterruptorApi(){
+    try{ localStorage.setItem(API_ABIERTA_KEY, String(Date.now())); }catch(e){}
+    window.open(URL_AJUSTE_USUARIO, '_blank', 'noopener');
+  }
+  function interruptorAbierto(){
+    try{ const t = Number(localStorage.getItem(API_ABIERTA_KEY)); return t > 0 && Date.now() - t < 30 * 60000; }catch(e){ return false; }
+  }
+  function olvidarInterruptor(){ try{ localStorage.removeItem(API_ABIERTA_KEY); }catch(e){} }
+  const espera = ms => new Promise(r=>setTimeout(r, ms));
 
   function pedirTokenScript(){
     return new Promise((resolve, reject)=>{
+      pasoInstalacion = 'permiso';
       if(tokenScript && tokenScript.vence > Date.now() + 60000){ resolve(tokenScript.token); return; }
       if(typeof google === 'undefined' || !google.accounts || !google.accounts.oauth2){ reject(new Error('No cargó el inicio de sesión de Google. Revisa tu conexión.')); return; }
+      const oa = google.accounts.oauth2;
       if(!tokenScriptCliente){
-        tokenScriptCliente = google.accounts.oauth2.initTokenClient({
+        tokenScriptCliente = oa.initTokenClient({
           client_id: HARDCODED_CLIENT_ID,
-          scope: SCRIPT_SCOPES,
-          callback: r=>{ if(onTokenScript) onTokenScript(r); },
+          scope: SCRIPT_SCOPES + ' ' + DRIVE_SCOPE, // Drive ya está concedido: sirve para comprobar que es la misma cuenta
+          callback: r=>{ recibirTokenScript(r); },
           error_callback: e=>{ if(onTokenScriptError) onTokenScriptError(e); }
         });
       }
-      let listo = false;
-      const fin = (tok, err)=>{ if(listo) return; listo = true; clearTimeout(t); onTokenScript = null; onTokenScriptError = null; err ? reject(err) : resolve(tok); };
-      const t = setTimeout(()=>fin(null, new Error('Google no respondió al pedir el permiso. Intenta de nuevo.')), 120000);
-      onTokenScript = r=>{
-        if(!r || r.error || !r.access_token){ fin(null, new Error(r && r.error === 'access_denied' ? 'No se concedió el permiso para crear la bandeja.' : ((r && (r.error_description || r.error)) || 'Permiso no concedido'))); return; }
-        if(!google.accounts.oauth2.hasGrantedAllScopes(r, ...SCRIPT_SCOPES.split(' '))){ fin(null, new Error('Faltó aceptar alguno de los permisos. Vuelve a intentarlo y marca todas las casillas.')); return; }
-        tokenScript = { token: r.access_token, vence: Date.now() + (Number(r.expires_in) || 3600) * 1000 };
-        fin(r.access_token);
+      let listo = false, gracia = 0;
+      const fin = (tok, err)=>{ if(listo) return; listo = true; clearTimeout(t); clearTimeout(gracia); onTokenScript = null; onTokenScriptError = null; err ? reject(err) : resolve(tok); };
+      // Aceptar todo (aviso de app sin verificar, casillas…) toma tiempo: antes se cortaba a los 2 minutos.
+      const t = setTimeout(()=>fin(null, new Error('Google no respondió al pedir el permiso. Intenta de nuevo.')), 600000);
+      onTokenScript = (tok, err)=> fin(tok, err);
+      // En Android el navegador a veces avisa "ventana cerrada" justo antes de entregar el
+      // permiso: se espera un momento antes de darlo por cancelado.
+      onTokenScriptError = e=>{
+        const tipo = (e && e.type) || 'cancelado';
+        const err = new Error(tipo === 'popup_failed_to_open'
+          ? 'El navegador bloqueó la ventana de Google. Permite las ventanas emergentes para Reckly y vuelve a intentarlo.'
+          : 'Se cerró la ventana de Google antes de terminar. Vuelve a intentarlo.');
+        clearTimeout(gracia);
+        gracia = setTimeout(()=>fin(null, err), tipo === 'popup_failed_to_open' ? 0 : 5000);
       };
-      onTokenScriptError = e=> fin(null, new Error('Se cerró la ventana de Google (' + ((e && e.type) || 'cancelado') + ').'));
-      tokenScriptCliente.requestAccessToken({ prompt: '' });
+      const p = promptScript; promptScript = '';
+      tokenScriptCliente.requestAccessToken({ prompt: p });
     });
+  }
+  function recibirTokenScript(r){
+    const oa = google.accounts.oauth2;
+    let err = null;
+    if(!r || r.error || !r.access_token) err = new Error(r && r.error === 'access_denied' ? 'No se concedió el permiso para crear la bandeja.' : ((r && (r.error_description || r.error)) || 'Permiso no concedido'));
+    else if(!oa.hasGrantedAllScopes(r, ...SCRIPT_SCOPES.split(' '))){
+      promptScript = 'consent'; // la próxima vez Google vuelve a mostrar las casillas
+      err = new Error('Faltó marcar las casillas de Apps Script. Vuelve a intentarlo y, en la ventana de Google, toca "Seleccionar todo".');
+    } else tokenScript = { token: r.access_token, vence: Date.now() + (Number(r.expires_in) || 3600) * 1000, drive: oa.hasGrantedAllScopes(r, DRIVE_SCOPE) };
+    if(onTokenScript){ onTokenScript(err ? null : r.access_token, err); return; }
+    // Llegó tarde (la espera ya había terminado): el permiso no se pierde, basta otro toque.
+    if(!err) showToast('✅ Google dio el permiso. Toca el botón otra vez para seguir');
   }
 
   async function apiScript(token, metodo, ruta, cuerpo){
-    const res = await fetch(SCRIPT_API + ruta, {
-      method: metodo,
-      headers: Object.assign({ 'Authorization': 'Bearer ' + token }, cuerpo ? { 'Content-Type': 'application/json' } : {}),
-      body: cuerpo ? JSON.stringify(cuerpo) : undefined
-    });
-    let j = null;
-    try{ j = await res.json(); }catch(e){}
-    if(!res.ok){
-      const msg = (j && j.error && j.error.message) ? String(j.error.message) : ('HTTP ' + res.status);
-      const err = new Error(msg); err.status = res.status; throw err;
+    for(let intento = 0; ; intento++){
+      let res = null;
+      try{
+        res = await fetch(SCRIPT_API + ruta, {
+          method: metodo,
+          headers: Object.assign({ 'Authorization': 'Bearer ' + token }, cuerpo ? { 'Content-Type': 'application/json' } : {}),
+          body: cuerpo ? JSON.stringify(cuerpo) : undefined
+        });
+      }catch(e){
+        if(intento < 2){ await espera(1500 * (intento + 1)); continue; }
+        throw new Error('No hay conexión con Google. Revisa tu internet y vuelve a intentarlo.');
+      }
+      let j = null;
+      try{ j = await res.json(); }catch(e){}
+      if(res.ok) return j || {};
+      // Google ocupado: se reintenta solo.
+      if((res.status === 429 || res.status >= 500) && intento < 2){ await espera(2000 * (intento + 1)); continue; }
+      const err = new Error((j && j.error && j.error.message) ? String(j.error.message) : ('HTTP ' + res.status));
+      err.status = res.status;
+      if(res.status === 401) tokenScript = null; // venció: el próximo toque pide uno nuevo
+      if(esFaltaDePermiso(err)){ tokenScript = null; promptScript = 'consent'; }
+      throw err;
     }
-    return j || {};
   }
+  const esApiUsuario = e => /has not enabled the Apps Script API|usersettings/i.test(errorTexto(e));
+  const esApiCloud = e => /has not been used in project|SERVICE_DISABLED|is disabled|accessNotConfigured/i.test(errorTexto(e));
+  const esFaltaDePermiso = e => /insufficient authentication scopes|ACCESS_TOKEN_SCOPE_INSUFFICIENT/i.test(errorTexto(e));
+  const esDeCuenta = e => (e && e.status === 401) || esApiUsuario(e) || esApiCloud(e) || esFaltaDePermiso(e);
 
   // Traduce los errores conocidos de Google a instrucciones claras.
   function explicarErrorInstalacion(e){
     const m = errorTexto(e);
-    if(/has not enabled the Apps Script API|usersettings/i.test(m)) return { tipo: 'usuario', texto: 'Falta activar "API de Google Apps Script" en tu cuenta. Toca "Activar en mi cuenta" (abajo), enciende el interruptor y vuelve a tocar "Activar mi bandeja".' };
-    if(/has not been used in project|SERVICE_DISABLED|is disabled|accessNotConfigured/i.test(m)) return { tipo: 'cloud', texto: 'Falta activar "Apps Script API" en el proyecto de Google Cloud de Reckly (lo hace una sola vez el dueño del proyecto). Toca "Activar en Google Cloud" (abajo), luego "Habilitar", espera un minuto y vuelve a intentarlo.' };
+    falloInstalacion = { paso: pasoInstalacion, estado: (e && e.status) || 0, mensaje: m.replace(/\S+@\S+/g, '(correo)').slice(0, 300) };
+    if(e && e.otraCuenta) return { tipo: 'cuenta', texto: m };
+    if(esApiUsuario(e)) return { tipo: 'usuario', texto: 'Google dice que "API de Google Apps Script" está apagada en la cuenta que usa Reckly. Toca "Activar en mi cuenta" (abajo), elige la MISMA cuenta con la que conectaste Reckly, enciende el interruptor y vuelve. Si lo acabas de encender, espera unos minutos.' };
+    if(esApiCloud(e)) return { tipo: 'cloud', texto: 'Falta activar "Apps Script API" en el proyecto de Google Cloud de Reckly (lo hace una sola vez el dueño del proyecto). Toca "Activar en Google Cloud" (abajo), luego "Habilitar", espera un minuto y vuelve a intentarlo.' };
+    if(esFaltaDePermiso(e)) return { tipo: 'permiso', texto: 'Faltó un permiso de Google. Toca el botón otra vez y, en la ventana de Google, marca todas las casillas.' };
+    if(e && e.status === 401) return { tipo: 'permiso', texto: 'El permiso de Google venció. Toca el botón otra vez.' };
+    if(/administrator|admin|organization|policy|domain/i.test(m)) return { tipo: 'otro', texto: 'Tu cuenta es de trabajo o estudio y su administrador no permite Apps Script. Usa una cuenta personal de Gmail.' };
     return { tipo: 'otro', texto: m };
+  }
+  // Texto para pedir ayuda: dice qué falló, sin claves, correos ni datos de las cuentas.
+  function detalleFallo(){
+    const f = falloInstalacion || {};
+    return 'Reckly ' + BUILD_ACTUAL + ' · bandeja v' + BANDEJA_VERSION + '\nPaso: ' + (f.paso || '?') + ' · código ' + (f.estado || 'sin código') + '\n' + (f.mensaje || '')
+      + '\nHoja: ' + (settings.sheetId ? 'sí' : 'no') + ' · proyecto: ' + (settings.atajoScriptId ? 'sí' : 'no') + ' · ligada: ' + (settings.atajoLigada ? 'sí' : 'no') + '\n' + navigator.userAgent;
+  }
+
+  // El permiso debe ser de la misma cuenta dueña de la hoja; con otra, la bandeja se crearía
+  // donde no puede escribir los intereses.
+  async function comprobarMismaCuenta(token){
+    if(!SHEET_ID_RE.test(settings.sheetId || '') || !tokenScript || !tokenScript.drive) return;
+    let estado = 200;
+    try{ estado = (await fetch(SHEETS_API + '/' + settings.sheetId + '?fields=spreadsheetId', { headers: { 'Authorization': 'Bearer ' + token } })).status; }catch(e){}
+    if(estado !== 403 && estado !== 404) return;
+    tokenScript = null; promptScript = 'select_account';
+    const err = new Error('Elegiste una cuenta de Google distinta a la de tu hoja de Reckly. Toca el botón otra vez y elige la misma cuenta con la que conectaste Google Drive.');
+    err.otraCuenta = true; err.status = estado;
+    throw err;
+  }
+  // Google tarda en registrar el interruptor. Si el usuario ya fue a encenderlo, se insiste
+  // solo durante minuto y medio antes de mostrar el error.
+  async function conApiEncendida(avance, hacer){
+    for(let i = 0; ; i++){
+      try{ const r = await hacer(); olvidarInterruptor(); return r; }
+      catch(e){
+        if(!esApiUsuario(e) || !interruptorAbierto() || i >= 9) throw e;
+        avance('Google todavía no registra el interruptor. Reintentando solo… (' + (i + 1) + ' de 9)');
+        await espera(10000);
+      }
+    }
   }
 
   function manifiestoBandeja(ligada){
@@ -3045,10 +3140,13 @@ function salida_(obj) {
 
   // Devuelve { url, autorizar }: autorizar = true si Google pide al usuario aprobar los
   // permisos de la bandeja (pasa la primera vez); hasta entonces la bandeja no responde.
-  async function instalarBandeja(token, avance){
+  async function instalarBandeja(token, mostrar, repetida){
+    const avance = txt=>{ pasoInstalacion = txt.replace(/…$/, ''); mostrar(txt); };
     const clave = asegurarClaveAtajo(), claveApp = asegurarClaveApp();
+    if(!repetida){ avance('Comprobando tu cuenta…'); await comprobarMismaCuenta(token); }
     // 1) Proyecto (se reutiliza si ya existe: así la URL no cambia al actualizar).
-    let scriptId = settings.atajoScriptId;
+    let scriptId = settings.atajoScriptId, nuevo = false;
+    const urlAntes = settings.atajoUrl;
     if(!scriptId){
       avance('Creando tu bandeja…');
       const titulo = 'Reckly · Bandeja de botones rápidos';
@@ -3057,75 +3155,93 @@ function salida_(obj) {
       // es solo sobre esa hoja y no sobre todas tus hojas de cálculo.
       if(SHEET_ID_RE.test(settings.sheetId || '')){
         try{
-          p = await apiScript(token, 'POST', 'projects', { title: titulo, parentId: settings.sheetId });
+          p = await conApiEncendida(avance, ()=>apiScript(token, 'POST', 'projects', { title: titulo, parentId: settings.sheetId }));
           ligada = true;
         }catch(e){
-          // La API apagada se informa igual que antes; otro error (p. ej. la hoja ya no
-          // existe) no impide crear la bandeja suelta.
-          if(e.status === 401 || /has not been used|SERVICE_DISABLED|is disabled|accessNotConfigured|User has not enabled/i.test(String(e.message || ''))) throw e;
+          // Interruptor apagado o permiso vencido se informan; otro error (p. ej. la hoja ya
+          // no existe) no impide crear la bandeja suelta.
+          if(esDeCuenta(e) || !e.status) throw e;
           p = null;
         }
       }
-      if(!p) p = await apiScript(token, 'POST', 'projects', { title: titulo });
+      if(!p) p = await conApiEncendida(avance, ()=>apiScript(token, 'POST', 'projects', { title: titulo }));
       if(!/^[A-Za-z0-9_-]{20,120}$/.test(String(p.scriptId || ''))) throw new Error('Google no devolvió un proyecto válido');
-      scriptId = p.scriptId;
-      settings.atajoScriptId = scriptId; settings.atajoLigada = ligada; saveSettingsLS();
+      scriptId = p.scriptId; nuevo = true;
+      settings.atajoScriptId = scriptId; settings.atajoDeploymentId = ''; settings.atajoLigada = ligada; saveSettingsLS();
     }
-    // 2) Código + manifiesto (reemplaza todo el contenido del proyecto).
-    avance('Subiendo el código…');
+    let url = '';
     try{
-      await apiScript(token, 'PUT', 'projects/' + scriptId + '/content', { files: [
-        { name: 'appsscript', type: 'JSON', source: manifiestoBandeja(!!settings.atajoLigada) },
-        { name: 'Bandeja', type: 'SERVER_JS', source: codigoBandeja(clave, claveApp) }
-      ] });
+      // 2) Código + manifiesto (reemplaza todo el contenido del proyecto). Un proyecto recién
+      // creado puede tardar unos segundos en existir para el resto de Google.
+      avance('Subiendo el código…');
+      for(let i = 0; ; i++){
+        try{
+          await conApiEncendida(avance, ()=>apiScript(token, 'PUT', 'projects/' + scriptId + '/content', { files: [
+            { name: 'appsscript', type: 'JSON', source: manifiestoBandeja(!!settings.atajoLigada) },
+            { name: 'Bandeja', type: 'SERVER_JS', source: codigoBandeja(clave, claveApp) }
+          ] }));
+          break;
+        }catch(e){
+          if(!nuevo || i >= 3 || esDeCuenta(e) || (e.status !== 404 && e.status !== 403)) throw e;
+          await espera(2000);
+        }
+      }
+      // 3) Versión
+      avance('Creando la versión…');
+      const v = await apiScript(token, 'POST', 'projects/' + scriptId + '/versions', { description: 'Reckly · bandeja v' + BANDEJA_VERSION });
+      if(!Number.isInteger(v.versionNumber)) throw new Error('Google no devolvió el número de versión');
+      // 4) Publicación como aplicación web (se actualiza la existente para conservar la URL).
+      avance('Publicando…');
+      const conf = { versionNumber: v.versionNumber, manifestFileName: 'appsscript', description: 'Reckly · bandeja' };
+      let dep = null;
+      if(settings.atajoDeploymentId){
+        try{
+          dep = await apiScript(token, 'PUT', 'projects/' + scriptId + '/deployments/' + settings.atajoDeploymentId, { deploymentConfig: Object.assign({ scriptId }, conf) });
+        }catch(e){ if(esDeCuenta(e) || ![400, 403, 404].includes(e.status)) throw e; } // publicación borrada: se crea otra
+      }
+      if(!dep) dep = await apiScript(token, 'POST', 'projects/' + scriptId + '/deployments', conf);
+      const depId = String(dep.deploymentId || '');
+      const web = (dep.entryPoints || []).find(ep=>ep && ep.entryPointType === 'WEB_APP' && ep.webApp && ep.webApp.url);
+      url = web ? String(web.webApp.url) : 'https://script.google.com/macros/s/' + depId + '/exec';
+      if(!ATAJO_URL_RE.test(url)) throw new Error('Google no devolvió la dirección de la bandeja');
+      settings.atajoDeploymentId = depId;
     }catch(e){
-      if(e.status === 404){ settings.atajoScriptId = ''; settings.atajoDeploymentId = ''; settings.atajoLigada = false; saveSettingsLS(); }
-      throw e;
+      // El proyecto guardado ya no sirve (se borró, es de otra cuenta o llegó al límite de
+      // versiones de Google): se olvida y se crea uno nuevo, una sola vez.
+      const inservible = !esDeCuenta(e) && (e.status === 404 || e.status === 403 || /limit/i.test(errorTexto(e)));
+      if(nuevo || repetida || !inservible) throw e;
+      logSecurityEvent('atajo_bandeja_error', 'Proyecto anterior inservible (' + e.status + '): se crea otro');
+      settings.atajoScriptId = ''; settings.atajoDeploymentId = ''; settings.atajoLigada = false; saveSettingsLS();
+      return instalarBandeja(token, mostrar, true);
     }
-    // 3) Versión
-    avance('Creando la versión…');
-    const v = await apiScript(token, 'POST', 'projects/' + scriptId + '/versions', { description: 'Reckly · bandeja v' + BANDEJA_VERSION });
-    if(!Number.isInteger(v.versionNumber)) throw new Error('Google no devolvió el número de versión');
-    // 4) Publicación como aplicación web (se actualiza la existente para conservar la URL).
-    avance('Publicando…');
-    let dep = null;
-    if(settings.atajoDeploymentId){
-      try{
-        dep = await apiScript(token, 'PUT', 'projects/' + scriptId + '/deployments/' + settings.atajoDeploymentId, {
-          deploymentConfig: { scriptId, versionNumber: v.versionNumber, manifestFileName: 'appsscript', description: 'Reckly · bandeja' }
-        });
-      }catch(e){ if(e.status !== 404) throw e; }
-    }
-    if(!dep) dep = await apiScript(token, 'POST', 'projects/' + scriptId + '/deployments', { versionNumber: v.versionNumber, manifestFileName: 'appsscript', description: 'Reckly · bandeja' });
-    const web = (dep.entryPoints || []).find(ep=>ep && ep.entryPointType === 'WEB_APP' && ep.webApp && ep.webApp.url);
-    const url = web ? String(web.webApp.url) : '';
-    if(!ATAJO_URL_RE.test(url)) throw new Error('Google no devolvió la dirección de la bandeja');
-    settings.atajoDeploymentId = String(dep.deploymentId || '');
     settings.atajoUrl = url;
-    settings.rendHash = '';
+    settings.rendHash = ''; settings.atajoCuentasHash = '';
+    // Si la dirección cambió, el botón del iPhone (que la lleva dentro) hay que copiarlo otra vez.
+    const cambioUrl = ATAJO_URL_RE.test(urlAntes || '') && urlAntes !== url;
+    if(cambioUrl && plataformaDetectada() === 'ios') setTimeout(()=>showToast('Tu bandeja tiene una dirección nueva: copia otra vez el enlace del paso 2 en tu atajo'), 3500);
     // 5) Prueba real. Si los permisos ya estaban aprobados responde enseguida; si no,
     // Google no la deja responder hasta que el usuario la autoriza (un toque más).
     avance('Comprobando que responde…');
-    for(let i = 0; i < 2; i++){
-      try{
-        const j = await llamarBandeja({ accion: 'leer' }, url);
-        if(j && j.nocturno){
-          settings.bandejaPorAutorizar = false; saveSettingsLS();
-          return { url, autorizar: false };
-        }
-      }catch(e){}
-      await new Promise(r=>setTimeout(r, 2000));
+    const responde = await bandejaResponde(2, url);
+    settings.bandejaPorAutorizar = !responde; saveSettingsLS();
+    return { url, autorizar: !responde };
+  }
+  async function bandejaResponde(intentos, url){ // con url: recién publicada (debe contestar ya la versión nueva)
+    for(let i = 0; i < intentos; i++){
+      if(i) await espera(2500);
+      try{ const j = await llamarBandeja({ accion: 'leer' }, url); if(j && (!url || Number(j.version) >= BANDEJA_VERSION)) return j; }
+      catch(e){ falloInstalacion = { paso: 'Comprobando que responde', estado: 0, mensaje: errorTexto(e).slice(0, 300) }; }
     }
-    settings.bandejaPorAutorizar = true; saveSettingsLS();
-    return { url, autorizar: true };
+    return null;
   }
 
   // Abre la bandeja en el navegador: Google muestra la pantalla de permisos y, al
   // aceptar, la bandeja crea su activador de medianoche. Al volver, Reckly comprueba sola.
   function abrirAutorizacionBandeja(idTexto){
     if(!ATAJO_URL_RE.test(settings.atajoUrl || '')) return;
-    window.open(settings.atajoUrl, '_blank', 'noopener');
-    document.getElementById(idTexto || 'atajoAutoEstado').textContent = 'Elige tu cuenta y toca "Permitir". Si sale "Google no verificó esta app", toca "Configuración avanzada" › "Ir a Reckly" (es normal: la bandeja es tuya). Luego vuelve a Reckly.';
+    // Google solo deja autorizar a la cuenta dueña: con el selector no entra con otra.
+    window.open(conSelectorDeCuenta(settings.atajoUrl), '_blank', 'noopener');
+    document.getElementById(idTexto || 'atajoAutoEstado').textContent = 'Elige la misma cuenta con la que conectaste Reckly y toca "Permitir". Si sale "Google no verificó esta app", toca "Configuración avanzada" › "Ir a Reckly" (es normal: la bandeja es tuya). Luego vuelve a Reckly.';
   }
 
   // ---------- Configuración inicial (al conectar Google Drive por primera vez) ----------
@@ -3154,7 +3270,10 @@ function salida_(obj) {
     } else if(paso === 'listo'){
       acc.textContent = '⚡ Poner el botón en mi teléfono'; acc.style.display = 'flex'; acc.dataset.accion = 'atajo';
     } else if(paso === 'error'){
-      sec.textContent = 'Intentar de nuevo'; sec.style.display = 'flex'; sec.dataset.accion = 'reintentar';
+      acc.textContent = 'Intentar de nuevo'; acc.style.display = 'flex'; acc.dataset.accion = 'reintentar';
+      sec.textContent = '📋 Copiar detalle del error'; sec.style.display = 'flex'; sec.dataset.accion = 'detalle';
+    } else if(paso === 'permiso'){
+      acc.textContent = '🔑 Dar el permiso'; acc.style.display = 'flex'; acc.dataset.accion = 'reintentar';
     }
     cerrar.textContent = paso === 'listo' ? 'Listo' : 'Más tarde';
     document.getElementById('inicioPaso').textContent = paso;
@@ -3173,7 +3292,7 @@ function salida_(obj) {
         if(res.autorizar){
           let abierta = false;
           try{
-            if(ventana && !ventana.closed && ATAJO_URL_RE.test(settings.atajoUrl || '')){ ventana.location.href = settings.atajoUrl; abierta = true; }
+            if(ventana && !ventana.closed && ATAJO_URL_RE.test(settings.atajoUrl || '')){ ventana.location.href = conSelectorDeCuenta(settings.atajoUrl); abierta = true; }
           }catch(e){}
           if(abierta){
             pintarInicio('autorizar', 'Se abrió la ventana de Google: elige tu cuenta y toca \"Permitir\". Si sale \"Google no verificó esta app\", toca \"Configuración avanzada\" › \"Ir a Reckly\" (es normal: la bandeja es tuya). Luego vuelve a Reckly. Si no la ves, toca el botón.');
@@ -3191,7 +3310,10 @@ function salida_(obj) {
         cerrarVentana(ventana);
         const x = explicarErrorInstalacion(e);
         logSecurityEvent('atajo_bandeja_error', 'Instalación inicial: ' + errorTexto(e));
-        if(x.tipo === 'usuario') pintarInicio('api', 'Falta encender un interruptor de Google (una sola vez por cuenta): "API de Google Apps Script". Tócalo abajo, enciéndelo y vuelve aquí.');
+        if(x.tipo === 'usuario') pintarInicio('api', interruptorAbierto()
+          ? 'Google dice que el interruptor sigue apagado en la cuenta de Reckly. Ábrelo otra vez, elige la MISMA cuenta con la que conectaste Reckly y revisa que quede encendido. Si ya lo está, espera unos minutos y toca "continuar".'
+          : 'Falta encender un interruptor de Google (una sola vez por cuenta): "API de Google Apps Script". Ábrelo abajo, elige la MISMA cuenta con la que conectaste Reckly, enciéndelo y vuelve aquí.');
+        else if(x.tipo === 'cuenta' || x.tipo === 'permiso') pintarInicio('permiso', x.texto);
         else pintarInicio('error', x.tipo === 'cloud'
           ? 'Falta activar "Apps Script API" en el proyecto de Google Cloud de Reckly (lo hace una sola vez el dueño del proyecto). Puedes terminar después en Ajustes › ⚡.'
           : 'No se pudo preparar la bandeja: ' + x.texto + '. Puedes intentarlo de nuevo o terminar después en Ajustes › ⚡.');
@@ -3203,8 +3325,9 @@ function salida_(obj) {
   }
   document.getElementById('btnInicioAccion').onclick = e=>{
     const a = e.currentTarget.dataset.accion;
-    if(a === 'api'){ window.open(URL_AJUSTE_USUARIO, '_blank', 'noopener'); return; }
+    if(a === 'api'){ abrirInterruptorApi(); return; }
     if(a === 'continuar'){ continuarInicio(); return; }
+    if(a === 'reintentar'){ instalarInicio(pedirTokenScript()); return; }
     if(a === 'autorizar'){ abrirAutorizacionBandeja('inicioProgreso'); return; }
     if(a === 'atajo'){ toggleOverlay('overlayInicio', false); abrirAtajo(); }
   };
@@ -3214,7 +3337,9 @@ function salida_(obj) {
   function continuarInicio(){
     if(tokenScript && tokenScript.vence > Date.now() + 60000){
       let v = null;
-      try{
+      // En Android esa ventana tapa a Reckly (y el sistema puede pausarla a mitad del proceso):
+      // allí se crea la bandeja a la vista y después se toca "Autorizar en Google".
+      if(plataformaDetectada() !== 'android') try{
         v = window.open('', '_blank');
         if(v){
           v.opener = null; // la página de Google no podrá tocar a Reckly
@@ -3228,8 +3353,9 @@ function salida_(obj) {
   }
   document.getElementById('btnInicioSecundario').onclick = e=>{
     const a = e.currentTarget.dataset.accion;
-    if(a === 'api'){ window.open(URL_AJUSTE_USUARIO, '_blank', 'noopener'); return; }
+    if(a === 'api'){ abrirInterruptorApi(); return; }
     if(a === 'continuar'){ continuarInicio(); return; }
+    if(a === 'detalle'){ copiarTexto(detalleFallo(), '📋 Detalle copiado'); return; }
     // Reintentar tras un error: el permiso (si venció) se pide dentro del toque.
     instalarInicio(pedirTokenScript());
   };
@@ -3241,14 +3367,19 @@ function salida_(obj) {
   // ¿Ya está autorizada? Si responde, se quita el aviso y se envían los saldos de hoy.
   async function comprobarAutorizacionBandeja(){
     if(!atajoConfigurado()) return false;
-    try{
-      const j = await llamarBandeja({accion:'leer'});
-      bandejaVersionVista = Number(j.version) || 1;
-      leerEstadoNocturno(j);
-      if(settings.bandejaPorAutorizar){ settings.bandejaPorAutorizar = false; saveSettingsLS(); }
-      sincronizarCuentasBandeja(true).then(()=>sincronizarRendBandeja(true));
-      return true;
-    }catch(e){ return false; }
+    const j = await bandejaResponde(4); // Google tarda unos segundos en aplicar la autorización
+    if(!j) return false;
+    bandejaVersionVista = Number(j.version) || 1;
+    leerEstadoNocturno(j);
+    if(settings.bandejaPorAutorizar){ settings.bandejaPorAutorizar = false; saveSettingsLS(); }
+    sincronizarCuentasBandeja(true).then(()=>sincronizarRendBandeja(true));
+    return true;
+  }
+  // Al abrir: si Android cerró Reckly mientras se encendía el interruptor, se retoma.
+  function retomarInicio(){
+    if(!interruptorAbierto() || atajoConfigurado() || !settings.syncActivo) return;
+    toggleOverlay('overlayInicio', true);
+    pintarInicio('continuar', '¿Ya encendiste el interruptor de Google? Toca "Continuar" para crear tu bandeja.');
   }
 
   document.getElementById('btnAtajoAuto').onclick = ()=>{
@@ -3285,14 +3416,13 @@ function salida_(obj) {
         // Si falta activar la API, se abre sola la ayuda con los dos botones.
         if(x.tipo === 'usuario' || x.tipo === 'cloud') document.getElementById('detallesApi').open = true;
         document.getElementById('atajoAutoAyudaTexto').textContent = x.texto;
-        document.getElementById('btnAbrirBandeja').style.display = 'none';
         logSecurityEvent('atajo_bandeja_error', 'Instalación: ' + errorTexto(e));
       })
       .finally(()=>{ btn.disabled = false; });
   };
-  document.getElementById('btnActivarApiUsuario').onclick = ()=> window.open(URL_AJUSTE_USUARIO, '_blank', 'noopener');
+  document.getElementById('btnActivarApiUsuario').onclick = abrirInterruptorApi;
+  document.getElementById('btnDetalleBandeja').onclick = ()=> copiarTexto(detalleFallo(), '📋 Detalle copiado');
   document.getElementById('btnActivarApiCloud').onclick = ()=> window.open(URL_API_CLOUD, '_blank', 'noopener');
-  document.getElementById('btnAbrirBandeja').onclick = ()=>{ if(ATAJO_URL_RE.test(settings.atajoUrl || '')) window.open(settings.atajoUrl, '_blank', 'noopener'); };
 
   // ---------- Movimientos del registro rápido (bandeja del iPhone y cola de Android) ----------
   // Las tarjetas de crédito viajan en la misma lista que las cuentas, con el prefijo "TC: ":
@@ -5520,7 +5650,7 @@ function salida_(obj) {
         if(conScript && oa.hasGrantedAllScopes && oa.hasGrantedAllScopes(resp, ...SCRIPT_SCOPES.split(' '))){
           // Con permisos de Apps Script: solo en memoria, también para crear la bandeja.
           tokenMemoria = { access_token: resp.access_token, expires_at };
-          tokenScript = { token: resp.access_token, vence: expires_at };
+          tokenScript = { token: resp.access_token, vence: expires_at, drive: true };
           try{ localStorage.removeItem(TOKEN_KEY); }catch(e){}
         } else {
           try{ localStorage.setItem(TOKEN_KEY, JSON.stringify({access_token: resp.access_token, expires_at})); }catch(e){}
@@ -6250,6 +6380,12 @@ function salida_(obj) {
       render();
       logSecurityEvent('login_success', 'Conexión con Google Drive establecida');
       if(conBandeja && tokenScript && tokenScript.vence > Date.now() + 60000) configurarBandejaInicial();
+      else if(conBandeja){
+        // Drive quedó conectado, pero en Google no se marcaron las casillas de Apps Script.
+        promptScript = 'consent';
+        toggleOverlay('overlayInicio', true);
+        pintarInicio('permiso', 'Tu hoja ya está conectada. Para tus botones rápidos e intereses de cada noche faltó marcar las casillas de Apps Script. Toca abajo y, en la ventana de Google, elige "Seleccionar todo".');
+      }
       else showToast('Conectado y sincronizado ✅');
     }catch(e){
       const detalle = errorTexto(e);
@@ -6514,5 +6650,6 @@ function salida_(obj) {
   importarBandeja({forzar:true, silencioso:true});
   // Y los del botón rápido de Android (cola en este mismo teléfono).
   setTimeout(importarRapidoLocal, 120);
+  setTimeout(()=>cuandoDesbloqueada('inicio', retomarInicio), 400);
   setTimeout(()=>cuandoDesbloqueada('reporte', ()=>revisarReporte()), 900);
 })();

@@ -14,6 +14,9 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <meta name="apple-mobile-web-app-title" content="Reckly">
 <meta name="theme-color" content="#f0f3f7">
+<!-- Reckly trae su propio tema claro y oscuro: "light dark" se lo dice al navegador para que no
+     fuerce el suyo (Chrome y Samsung Internet). Los colores reales los pone data-tema (tema.js). -->
+<meta name="color-scheme" content="light dark">
 <meta name="format-detection" content="telephone=no">
 <!--
   Política de seguridad de contenido (CSP). Principio: solo lo estrictamente necesario.
@@ -30,7 +33,7 @@
 <meta http-equiv="Permissions-Policy" content="camera=(), microphone=(), geolocation=(), payment=(), usb=()">
 
 <!-- Tema (claro / oscuro / automático): se aplica antes de pintar para que no haya parpadeo. -->
-<script src="tema.js?v=2026-12-28-58"></script>
+<script src="tema.js?v=2026-12-28-59"></script>
 <script src="https://accounts.google.com/gsi/client" async defer referrerpolicy="strict-origin-when-cross-origin"></script>
 <!-- Chart.js 4.5.1 servido desde este repositorio + Subresource Integrity (mismo hash publicado por cdnjs). -->
 <script src="vendor/chart.umd.min.js" integrity="sha512-WoViKhKD4qI2WruSZqv9+kvM4WfFhUMQCLN4QlDTt5aU56fLQy2gYoxWIqlEnXqJy/+Ac5q/hk1oWfqnMDhwMA=="></script>
@@ -144,7 +147,8 @@
   .ticker-usado{display:flex; align-items:baseline; justify-content:space-between; gap:12px; margin-top:14px; padding-top:12px; border-top:1px solid rgba(255,255,255,.14); position:relative; z-index:1;}
   .ticker-usado span{font-size:10.5px; letter-spacing:.1em; text-transform:uppercase; opacity:.65;}
   .ticker-usado b{font-size:18px; font-weight:700; letter-spacing:-.01em;}
-  .mov-marco{position:relative;}
+  /* isolation: las filas (z-index 1) no salen de la lista. En Android tapaban el botón de abajo. */
+  .mov-marco{position:relative; isolation:isolate;}
   .mov-list{display:flex; flex-direction:column; gap:7px;}
   .mov-list > *{flex-shrink:0;}
   .mov-list.con-scroll{overflow-y:auto; overflow-x:hidden; -webkit-overflow-scrolling:touch; scrollbar-width:none; padding-right:10px;}
@@ -185,7 +189,7 @@
   .empty{color:var(--ink-soft); font-size:12.5px; text-align:center; padding:22px 10px; border:1px dashed var(--line); border-radius:14px;}
 
   .fab{
-    position:fixed; left:50%; transform:translateX(-50%); bottom:calc(16px + env(safe-area-inset-bottom));
+    z-index:40; position:fixed; left:50%; transform:translateX(-50%); bottom:calc(16px + env(safe-area-inset-bottom));
     background:var(--mint-deep); color:#fff; border:none; border-radius:999px; padding:14px 24px; font-size:14px; font-weight:700;
     box-shadow:0 10px 22px rgba(21,154,128,.35); display:flex; align-items:center; gap:8px; cursor:pointer;
     max-width:440px; width:calc(100% - 28px); justify-content:center;
@@ -440,7 +444,10 @@
   .ret-bancos button{border:1px solid var(--line); background:var(--card); color:var(--ink); border-radius:999px; padding:7px 13px; font-size:12.5px; font-weight:600; cursor:pointer;}
   .ret-bancos button.sel{border-color:var(--mint-ink); background:var(--mint-soft); color:var(--mint-ink);}
   /* ===== Tema: claro, oscuro o automático (Ajustes › Tema). tema.js pone data-tema en <html>. ===== */
-  html{color-scheme:light;}
+  html{color-scheme:only light;}
+  /* Samsung Internet solo deja de oscurecer si la página declara que admite los dos temas. */
+  html.samsung{color-scheme:light dark;}
+  html.samsung body{color-scheme:only light;}
   .tema-bloque{border:1px solid var(--line); background:var(--card); border-radius:11px; padding:12px 13px; margin-bottom:8px;}
   .tema-titulo{font-size:13.5px; font-weight:600; color:var(--ink); margin-bottom:9px;}
   .tema-titulo small{display:block; font-size:11px; font-weight:500; color:var(--ink-soft); margin-top:2px;}
@@ -451,13 +458,14 @@
   .tema-nota{display:block; font-size:11px; color:var(--ink-soft); margin-top:8px;}
 
   html[data-tema="oscuro"]{
-    color-scheme:dark;
+    color-scheme:only dark;
     --ink:#e8edf5; --ink-soft:#9ba8be; --paper:#0e1522; --card:#172133; --line:#283550;
     --mint-deep:#3cc9a3; --mint-soft:#12372f; --mint-ink:#86e6c9;
     --up:#3cc9a3; --up-soft:#12372f;
     --down:#f2786e; --down-soft:#3a1d21;
     --solid:#2a3c5e;
   }
+  html.samsung[data-tema="oscuro"] body{color-scheme:only dark;}
   html[data-tema="oscuro"] .sheet-overlay.show{background:rgba(0,0,0,.62);}
   html[data-tema="oscuro"] .fab{background:#169c80; box-shadow:0 8px 22px rgba(0,0,0,.45);}
   html[data-tema="oscuro"] .tema-seg button.sel{background:var(--solid); color:#fff; box-shadow:none;}
@@ -661,6 +669,13 @@
         <button type="button" role="radio" data-tema="oscuro"><svg viewBox="0 0 24 24"><path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z"/></svg>Oscuro</button>
         <button type="button" role="radio" data-tema="sistema"><svg viewBox="0 0 24 24"><rect x="6.5" y="2.5" width="11" height="19" rx="2.5"/><path d="M10.5 18.5h3"/></svg>Automático</button>
       </div>
+    <details class="atajo-mas" id="temaSamsung" hidden>
+      <summary>¿Se sigue viendo oscuro?</summary>
+      <ol class="mini-pasos">
+        <li>Tu teléfono abre Reckly con <b>Samsung Internet</b>, que puede oscurecer las páginas por su cuenta. Abre esa app: <b>Ajustes › Vista de página web › Modo oscuro</b> y apaga <b>forzar modo oscuro</b>.</li>
+        <li>O elige <b>Chrome</b> como navegador predeterminado en los ajustes del teléfono, cierra Reckly y ábrela otra vez.</li>
+      </ol>
+    </details>
     </div>    <button class="guide-link atajo-link" id="openBloqueo">
       <span>🔒 Bloqueo de la app<small>PIN y Face ID / Touch ID al abrir Reckly</small></span>
       <span class="atajo-pill" id="bloqueoSettingsEstado">Desactivado</span>
@@ -683,7 +698,7 @@
     <a class="guide-link" href="privacidad.html" target="_blank" rel="noopener" style="text-decoration:none;">🔏 Política de privacidad <span>›</span></a>
     <button class="guide-link" id="btnDisconnectGoogle" style="color:var(--down);">🔌 Desconectar Google Drive <span>›</span></button>
 
-    <div id="appBuild" data-build="2026-12-28-58" style="font-size:11px; color:var(--ink-soft); margin:14px 0 10px;">Reckly · build 2026-12-28-58</div>
+    <div id="appBuild" data-build="2026-12-28-59" style="font-size:11px; color:var(--ink-soft); margin:14px 0 10px;">Reckly · build 2026-12-28-59</div>
     <div class="sheet-actions">
       <button class="btn primary" id="cancelSettings">Cerrar</button>
     </div>
@@ -789,13 +804,13 @@
       <div class="atajo-ayuda" id="atajoAutoAyuda" style="display:none;">
         <div id="atajoAutoAyudaTexto"></div>
         <div class="atajo-btns">
-          <button class="btn ghost" id="btnAbrirBandeja" style="display:none;">↗ Abrir mi bandeja</button>
+          <button class="btn ghost" id="btnDetalleBandeja">📋 Copiar detalle del error</button>
         </div>
       </div>
       <details class="atajo-mas" id="detallesApi">
         <summary>¿Salió un aviso de "API no activada"?</summary>
         <ol class="mini-pasos">
-          <li>Toca <b>Activar en mi cuenta</b> y enciende <b>"API de Google Apps Script"</b>.</li>
+          <li>Toca <b>Activar en mi cuenta</b>, elige <b>la misma cuenta</b> con la que conectaste Reckly y enciende <b>"API de Google Apps Script"</b>.</li>
           <li>Si el aviso sigue, toca <b>Activar en Google Cloud</b> › <b>Habilitar</b> (solo el dueño del proyecto, una vez).</li>
           <li>Vuelve aquí y toca <b>Activar mi bandeja</b> otra vez.</li>
         </ol>
@@ -1420,7 +1435,7 @@
 
 <!-- "?v=" con la versión: cuando hay una versión nueva, el navegador descarga el app.js nuevo
      en lugar de usar el guardado en caché. Debe coincidir con data-build de #appBuild. -->
-<script src="reporte.js?v=2026-12-28-58"></script>
-<script src="app.js?v=2026-12-28-58"></script>
+<script src="reporte.js?v=2026-12-28-59"></script>
+<script src="app.js?v=2026-12-28-59"></script>
 </body>
 </html>

@@ -34,6 +34,7 @@
     return tema;
   }
 
+  if (/SamsungBrowser/i.test(navigator.userAgent || '')) document.documentElement.classList.add('samsung');
   aplicar();
   // En "Automático", la app cambia sola cuando el celular pasa de claro a oscuro.
   if (mq) {
