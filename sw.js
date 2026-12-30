@@ -11,10 +11,10 @@ const TIPOS = ['diario', 'reporte', 'pago', 'prueba'];
 self.addEventListener('push', e => {
   let d = {};
   try { d = (e.data && e.data.json()) || {}; } catch (err) {}
-  const tipo = TIPOS.includes(d.k) ? d.k : 'diario';
+  const tipo = TIPOS.includes(d.k) ? d.k : 'general'; // sin texto: solo abre Reckly
   // Siempre se muestra algo: iPhone retira el permiso si llega un aviso y no se muestra.
   e.waitUntil(self.registration.showNotification(String(d.t || 'Reckly').slice(0, 80), {
-    body: String(d.c || 'Registra tus movimientos de hoy.').slice(0, 240),
+    body: String(d.c || 'Tienes un recordatorio. Toca para abrir Reckly.').slice(0, 240),
     icon: 'icon-192.png',
     badge: 'badge-96.png',
     lang: 'es',
@@ -25,7 +25,7 @@ self.addEventListener('push', e => {
 
 self.addEventListener('notificationclick', e => {
   e.notification.close();
-  const tipo = TIPOS.includes(e.notification.data && e.notification.data.tipo) ? e.notification.data.tipo : 'diario';
+  const tipo = TIPOS.includes(e.notification.data && e.notification.data.tipo) ? e.notification.data.tipo : 'general';
   const base = self.registration.scope;
   e.waitUntil((async () => {
     const ventanas = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });

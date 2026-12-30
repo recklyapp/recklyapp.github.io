@@ -2062,8 +2062,8 @@
   function pintarPillAtajo(){
     const pill = document.getElementById('atajoSettingsEstado');
     const vieja = bandejaVersionVista > 0 && bandejaVersionVista < BANDEJA_VERSION;
-    pill.textContent = !atajoConfigurado() ? 'Configurar' : settings.bandejaPorAutorizar ? 'Falta autorizar' : vieja ? 'Actualizar' : 'Activo';
-    pill.classList.toggle('urgente', atajoConfigurado() && (settings.bandejaPorAutorizar === true || vieja));
+    pill.textContent = !atajoConfigurado() ? 'Configurar' : faltaAutorizar() ? 'Falta autorizar' : vieja ? 'Actualizar' : 'Activo';
+    pill.classList.toggle('urgente', atajoConfigurado() && (faltaAutorizar() || vieja));
   }
   document.getElementById('btnSettings').onclick = ()=>{
     pintarPillAtajo();
@@ -2334,6 +2334,7 @@
   // teléfono: va en su propia clave y no se incluye en las copias de seguridad.
   const AVISOS_KEY = 'reckly-avisos';
   const AVISOS_BANDEJA = 12; // versión de la bandeja que sabe enviarlas
+  const AVISOS_PERMISO = 14; // … y que comprueba que Google le dio el permiso para hacerlo
   let avisosInfo = null;     // último envío según la bandeja: {c: respuesta, f: fecha, x: error}
   let avisosEnCurso = null, avisosTimer = null;
   function leerAvisos(){
@@ -2355,8 +2356,9 @@
     // Primero el permiso: iPhone no muestra a Reckly en sus Ajustes hasta que la app lo pide.
     if(Notification.permission !== 'granted') return 'permiso';
     if(!atajoConfigurado()) return 'bandeja';
-    if(settings.bandejaPorAutorizar) return 'autorizar';
-    if(bandejaVersionVista && bandejaVersionVista < AVISOS_BANDEJA) return 'actualizar';
+    if(settings.bandejaPorAutorizar || (permisoBandeja && permisoBandeja.avisos)) return 'autorizar';
+    // Las bandejas anteriores a la 14 pueden estar sin el permiso y no saben decirlo.
+    if(bandejaVersionVista && bandejaVersionVista < AVISOS_PERMISO) return 'actualizar';
     return leerAvisos().on ? 'activo' : 'apagado';
   }
   // Tarjetas con fecha límite, agrupadas por día (una sola notificación por día).
@@ -2432,6 +2434,7 @@
     if(!leerAvisos().on) return;
     avisosTimer = setTimeout(()=>sincronizarAvisos(false).catch(falloAvisos), 1200);
   }
+  const ERROR_PERMISO_RE = /external_request|UrlFetchApp/i;
   function falloAvisos(e){
     logSecurityEvent('avisos_error', errorTexto(e));
     if(e && (e.name === 'NotAllowedError' || e.name === 'InvalidStateError')){
@@ -2441,13 +2444,14 @@
     }
     if(document.getElementById('overlayAvisos').classList.contains('show')) renderAvisos();
   }
+  const ultimoAvisoFallo = ()=> !!(avisosInfo && avisosInfo.f && !(avisosInfo.c >= 200 && avisosInfo.c < 300));
   function textoUltimoAviso(){
     if(!avisosInfo || !avisosInfo.f) return '';
     const f = new Date(avisosInfo.f);
     if(Number.isNaN(f.getTime())) return '';
     const cuando = f.toLocaleString('es-CO', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
-    return avisosInfo.c >= 200 && avisosInfo.c < 300 ? 'Último envío: ' + cuando + '.'
-      : '⚠️ El último envío (' + cuando + ') falló' + (avisosInfo.x ? ': ' + avisosInfo.x : (avisosInfo.c ? ' con el código ' + avisosInfo.c : '')) + '.';
+    return avisosInfo.c >= 200 && avisosInfo.c < 300 ? 'Último envío: ' + cuando.replace(/\.$/, '') + '.'
+      : '⚠️ El último envío (' + cuando + ') falló' + (avisosInfo.x ? ': ' + (ERROR_PERMISO_RE.test(avisosInfo.x) ? 'faltaba el permiso de Google' : avisosInfo.x.replace(/[.\s]+$/, '')) : (avisosInfo.c ? ' con el código ' + avisosInfo.c : '')) + '.';
   }
   function renderAvisos(){
     const est = estadoAvisos(), a = leerAvisos(), ios = plataformaDetectada() === 'ios';
@@ -2461,16 +2465,16 @@
         : 'Las notificaciones de Reckly están apagadas. Toca el ícono a la izquierda de la dirección (arriba) › Permisos › Notificaciones, permítelas y recarga.',
       permiso: 'Reckly te avisará aunque esté cerrada. Toca el botón y elige «Permitir».',
       bandeja: 'Tu bandeja de Google es la que envía los avisos, aunque Reckly esté cerrada. Actívala primero.',
-      autorizar: 'Falta autorizar tu bandeja en Google. Es un solo toque.',
-      actualizar: 'Tu bandeja necesita una mejora para enviar avisos. Google te pedirá aprobar un permiso nuevo: conectarse al servicio de notificaciones.',
+      autorizar: '⚠️ Falta un permiso de Google: sin él, tu bandeja no puede enviarte los avisos.\n1. Toca el botón y elige la misma cuenta que usas en Reckly.\n2. Marca todas las casillas y toca «Continuar».\n3. Vuelve aquí: te llega un aviso de prueba.',
+      actualizar: '⚠️ Actualiza tu bandeja para que te lleguen los avisos. Al terminar, Google te pide aprobar el permiso para enviarlos.',
       apagado: 'Reckly te avisará aunque esté cerrada. Tú eliges cuáles avisos recibes.',
-      activo: ['✅ Activas en este teléfono.', bandejaVersionVista > 0 && bandejaVersionVista < BANDEJA_VERSION ? 'Actualiza tu bandeja para usar los horarios nuevos.' : '', textoUltimoAviso()].filter(Boolean).join('\n')
+      activo: ['✅ Activas en este teléfono.', bandejaVersionVista > 0 && bandejaVersionVista < BANDEJA_VERSION ? 'Hay una versión nueva de tu bandeja.' : '', textoUltimoAviso()].filter(Boolean).join('\n')
     };
     caja.textContent = textos[est];
     caja.style.whiteSpace = 'pre-line';
-    caja.className = 'atajo-estado' + (est === 'activo' ? ' on' : '');
+    caja.className = 'atajo-estado' + (est === 'autorizar' || est === 'actualizar' || (est === 'activo' && ultimoAvisoFallo()) ? ' mal' : est === 'activo' ? ' on' : '');
     const viejaBandeja = bandejaVersionVista > 0 && bandejaVersionVista < BANDEJA_VERSION;
-    const accion = { permiso: '🔔 Activar notificaciones', bloqueado: puedeAbrirAjustes() ? '⚙️ Abrir los ajustes de Reckly' : '', activo: viejaBandeja ? '🔄 Actualizar mi bandeja' : '', bandeja: '⚡ Activar mi bandeja', autorizar: '🔑 Autorizar mi bandeja', actualizar: '🔄 Actualizar mi bandeja', apagado: '🔔 Activar notificaciones' }[est];
+    const accion = { permiso: '🔔 Activar notificaciones', bloqueado: puedeAbrirAjustes() ? '⚙️ Abrir los ajustes de Reckly' : '', activo: viejaBandeja ? '🔄 Actualizar mi bandeja' : '', bandeja: '⚡ Activar mi bandeja', autorizar: '🔑 Autorizar en Google', actualizar: '🔄 Actualizar mi bandeja', apagado: '🔔 Activar notificaciones' }[est];
     btn.style.display = accion ? 'flex' : 'none';
     btn.textContent = accion || '';
     btn.disabled = false;
@@ -2496,7 +2500,10 @@
   }
   function pintarPillAvisos(est){
     est = est || estadoAvisos();
-    document.getElementById('avisosSettingsEstado').textContent = est === 'activo' ? 'Activas' : est === 'bloqueado' ? 'Bloqueadas' : est === 'nosoporta' ? 'No disponible' : 'Activar';
+    const pill = document.getElementById('avisosSettingsEstado'), on = leerAvisos().on;
+    pill.textContent = est === 'activo' ? 'Activas' : est === 'bloqueado' ? 'Bloqueadas' : est === 'nosoporta' ? 'No disponible'
+      : on && est === 'autorizar' ? 'Falta un permiso' : on && est === 'actualizar' ? 'Actualizar' : 'Activar';
+    pill.classList.toggle('urgente', on && (est === 'autorizar' || est === 'actualizar'));
   }
   function abrirAvisos(){
     renderAvisos();
@@ -2527,8 +2534,8 @@
     }
     try{
       if(atajoConfigurado() && !settings.bandejaPorAutorizar){
-        if(!bandejaVersionVista) bandejaVersionVista = Number((await llamarBandeja({ accion: 'leer' })).version) || 1;
-        if(bandejaVersionVista >= AVISOS_BANDEJA){ await sincronizarAvisos(true); showToast('🔔 Notificaciones activas'); }
+        if(!bandejaVersionVista){ const j = await llamarBandeja({ accion: 'leer' }); bandejaVersionVista = Number(j.version) || 1; leerPermisoBandeja(j); pintarPillAtajo(); }
+        if(bandejaVersionVista >= AVISOS_BANDEJA){ await sincronizarAvisos(true); if(estadoAvisos() === 'activo') showToast('🔔 Notificaciones activas'); }
       }
       renderAvisos();
     }catch(e){ // el permiso quedó: Reckly lo intenta otra vez la próxima vez que se abra
@@ -2596,24 +2603,51 @@
     const est = estadoAvisos();
     if(est === 'apagado' || est === 'permiso'){ activarAvisos(); return; }
     if(est === 'bloqueado'){ abrirAjustesTelefono(); return; }
+    if(est === 'autorizar'){ abrirAutorizacionBandeja('avisosEstado'); return; }
     toggleOverlay('overlayAvisos', false);
     abrirAtajo();
+    // Actualizar o activar empieza en este mismo toque (Google exige abrir su ventana dentro de él).
+    if(est === 'actualizar' || est === 'activo') document.getElementById(plataformaDetectada() === 'android' ? 'btnAndBandeja' : 'btnAtajoAuto').click();
   };
   [['swAvisoDiario', 'diario'], ['swAvisoReporte', 'reporte'], ['swAvisoPagos', 'pagos']].forEach(([id, clave])=>{
     document.getElementById(id).onclick = ()=>{ const a = leerAvisos(); a[clave] = !a[clave]; guardarAvisos(a); renderAvisos(); programarAvisos(); };
   });
-  document.getElementById('btnAvisoPrueba').onclick = async e=>{
-    const btn = e.currentTarget;
-    btn.disabled = true;
+  // Aviso de prueba: recorre todo el camino (bandeja → servicio de avisos → este teléfono).
+  async function enviarPrueba(){
+    const mostrar = ()=>{ if(document.getElementById('overlayAvisos').classList.contains('show')) renderAvisos(); else pintarPillAvisos(); };
     try{
       if(!bandejaVersionVista) await importarBandeja({ forzar: true, silencioso: true });
       await sincronizarAvisos(false);
-      await llamarBandeja({ accion: 'probarAviso', id: leerAvisos().id });
+      try{ await llamarBandeja({ accion: 'probarAviso', id: leerAvisos().id }); }
+      catch(err){
+        // La bandeja no conoce este teléfono o su suscripción venció: se registra de nuevo y se reintenta.
+        if(!/no tiene notificaciones|venció/.test(errorTexto(err))) throw err;
+        await suscripcionAvisos(true);
+        await sincronizarAvisos(true);
+        await llamarBandeja({ accion: 'probarAviso', id: leerAvisos().id });
+      }
+      avisosInfo = { c: 201, f: new Date().toISOString(), x: '' };
+      mostrar();
       showToast('🔔 Enviada: debe llegarte en unos segundos');
+      return true;
     }catch(err){
-      logSecurityEvent('avisos_error', errorTexto(err));
-      document.getElementById('avisosEstado').textContent = '⚠️ No se pudo enviar la prueba: ' + cleanText(errorTexto(err), 200);
+      const m = errorTexto(err);
+      logSecurityEvent('avisos_error', m);
+      // Si el motivo es el permiso, se pregunta a la bandeja y queda el botón para aprobarlo.
+      if(ERROR_PERMISO_RE.test(m) || /permiso de Google/.test(m)) try{ leerPermisoBandeja(await llamarBandeja({ accion: 'leer' })); }catch(e){}
+      mostrar();
+      if(estadoAvisos() === 'activo'){
+        const caja = document.getElementById('avisosEstado');
+        caja.className = 'atajo-estado mal';
+        caja.textContent = '⚠️ No se pudo enviar la prueba: ' + cleanText(m, 200);
+      }
+      return false;
     }
+  }
+  document.getElementById('btnAvisoPrueba').onclick = async e=>{
+    const btn = e.currentTarget;
+    btn.disabled = true;
+    await enviarPrueba();
     btn.disabled = false;
   };
   document.getElementById('btnAvisosDesactivar').onclick = async ()=>{
@@ -2909,9 +2943,21 @@
   // borrar y enviar saldos exige la clave de la app, que nunca sale de Reckly.
   // v11: retención automática según el tope legal, sumando las cuentas del mismo banco.
   // v12: envía las notificaciones (textos cifrados en el teléfono). Pide un permiso más: script.external_request.
-  const BANDEJA_VERSION = 13;
+  // v14: dice si a Google le falta aprobar un permiso y entrega el enlace para aprobarlo.
+  const BANDEJA_VERSION = 14;
   let avisoVersionBandeja = false;
   let avisoAutorizarBandeja = false;
+  // La bandeja responde, pero a Google le falta aprobar un permiso: { url, avisos } o null.
+  let permisoBandeja = null;
+  let intentosAutorizar = 0;
+  const AUTORIZAR_URL_RE = /^https:\/\/(script|accounts)\.google\.com\/[\x21-\x7e]{1,4000}$/;
+  function leerPermisoBandeja(j){
+    const p = j && j.permiso;
+    permisoBandeja = p && typeof p === 'object' && p.falta === true
+      ? { url: AUTORIZAR_URL_RE.test(String(p.url || '')) ? String(p.url) : '', avisos: p.avisos === true } : null;
+    if(!permisoBandeja) intentosAutorizar = 0;
+  }
+  const faltaAutorizar = ()=> !!(settings.bandejaPorAutorizar || permisoBandeja);
 
   function atajoConfigurado(){
     return ATAJO_URL_RE.test(settings.atajoUrl || '') && ATAJO_CLAVE_RE.test(settings.atajoClave || '');
@@ -3129,7 +3175,7 @@ function doGet() {
   // Google pide el permiso y luego se asegura el activador de medianoche.
   if (NOCTURNO) {
     activadorDesdeEnlace_();
-    return ContentService.createTextOutput('✅ Bandeja autorizada. Ya puedes volver a Reckly.');
+    return ContentService.createTextOutput(permisos_().falta ? '⚠️ Falta aprobar un permiso. Vuelve a Reckly y toca "Autorizar en Google".' : '✅ Bandeja autorizada. Ya puedes volver a Reckly.');
   }
   return salida_({ ok: true });
 }
@@ -3168,6 +3214,7 @@ function doPost(e) {
       if (contador_(cache, 'probar_' + minuto, 1) > 5) return salida_({ ok: false, error: 'Espera un minuto para enviar otra prueba' });
       return probarAviso_(p);
     }
+    if (p.accion === 'renovarPermisos') return renovarPermisos_();
     if (p.accion === 'desactivar') return desactivar_(p);
     return salida_({ ok: false, error: 'Acción desconocida' });
   } finally {
@@ -3265,7 +3312,33 @@ function agregar_(p) {
 function leer_() {
   const r = rend_();
   return salida_({ ok: true, version: VERSION, movimientos: pendientes_(), nocturno: NOCTURNO,
-    rend: r ? { activo: !!r.activo, ultimo: r.ultimo || null } : null, avisos: resumenAvisos_() });
+    rend: r ? { activo: !!r.activo, ultimo: r.ultimo || null } : null, avisos: resumenAvisos_(), permiso: permisos_() });
+}
+
+// Google no vuelve a preguntar cuando una versión nueva de la bandeja usa un permiso más: la
+// deja funcionar con los que ya tenía. Aquí se comprueba, y se entrega (solo a Reckly) el
+// enlace de Google donde el dueño aprueba lo que falta.
+//   falta: hay algún permiso sin aprobar · avisos: falta el de enviar notificaciones
+const PERMISO_RED = 'https://www.googleapis.com/auth/script.external_request';
+function sinPermiso_(err) { return /external_request|permis|autoriza|authoriz/i.test(String((err && err.message) || err)); }
+function permisos_() {
+  const r = { falta: false, avisos: false, url: '' };
+  // getRequest solo arma la petición (no llama a nadie), pero exige el mismo permiso.
+  try { UrlFetchApp.getRequest('https://fcm.googleapis.com/'); } catch (err) { if (sinPermiso_(err)) r.falta = r.avisos = true; }
+  try {
+    const i = ScriptApp.getAuthorizationInfo(ScriptApp.AuthMode.FULL);
+    if (i.getAuthorizationStatus() === ScriptApp.AuthorizationStatus.REQUIRED) {
+      r.falta = true;
+      try { const ya = i.getAuthorizedScopes(); if (ya && ya.length && ya.indexOf(PERMISO_RED) < 0) r.avisos = true; } catch (err) {}
+    }
+    if (r.falta) r.url = String(i.getAuthorizationUrl() || '');
+  } catch (err) {}
+  return r;
+}
+// Último recurso: olvida la autorización para que Google la pida completa al abrir el enlace.
+function renovarPermisos_() {
+  try { ScriptApp.invalidateAuth(); return salida_({ ok: true }); }
+  catch (err) { return salida_({ ok: false, error: 'Google no dejó reiniciar los permisos' }); }
 }
 
 function confirmar_(p) {
@@ -3606,12 +3679,20 @@ function salida_(obj) {
     avance('Comprobando que responde…');
     const responde = await bandejaResponde(2, url);
     settings.bandejaPorAutorizar = !responde; saveSettingsLS();
-    return { url, autorizar: !responde };
+    if(responde) bandejaVersionVista = Number(responde.version) || 1;
+    // Responder no basta: al actualizar, Google la deja andar sin el permiso nuevo.
+    intentosAutorizar = 0; leerPermisoBandeja(responde);
+    return { url, autorizar: faltaAutorizar() };
   }
   async function bandejaResponde(intentos, url){ // con url: recién publicada (debe contestar ya la versión nueva)
+    let viejas = 0;
     for(let i = 0; i < intentos; i++){
-      if(i) await espera(2500);
-      try{ const j = await llamarBandeja({ accion: 'leer' }, url); if(j && (!url || Number(j.version) >= BANDEJA_VERSION)) return j; }
+      if(i || viejas) await espera(2500);
+      try{
+        const j = await llamarBandeja({ accion: 'leer' }, url);
+        if(j && (!url || Number(j.version) >= BANDEJA_VERSION)) return j;
+        if(j && ++viejas < 8) i--; // Google todavía sirve la versión anterior: se espera un poco más
+      }
       catch(e){ falloInstalacion = { paso: 'Comprobando que responde', estado: 0, mensaje: errorTexto(e).slice(0, 300) }; }
     }
     return null;
@@ -3619,11 +3700,70 @@ function salida_(obj) {
 
   // Abre la bandeja en el navegador: Google muestra la pantalla de permisos y, al
   // aceptar, la bandeja crea su activador de medianoche. Al volver, Reckly comprueba sola.
+  // Google solo deja autorizar a la cuenta dueña: con el selector no entra con otra.
+  function urlAutorizacion(){
+    const u = (permisoBandeja && permisoBandeja.url) || settings.atajoUrl;
+    return /^https:\/\/accounts\./.test(u) ? u : conSelectorDeCuenta(u);
+  }
   function abrirAutorizacionBandeja(idTexto){
     if(!ATAJO_URL_RE.test(settings.atajoUrl || '')) return;
-    // Google solo deja autorizar a la cuenta dueña: con el selector no entra con otra.
-    window.open(conSelectorDeCuenta(settings.atajoUrl), '_blank', 'noopener');
-    document.getElementById(idTexto || 'atajoAutoEstado').textContent = 'Elige la misma cuenta con la que conectaste Reckly y toca "Permitir". Si sale "Google no verificó esta app", toca "Configuración avanzada" › "Ir a Reckly" (es normal: la bandeja es tuya). Luego vuelve a Reckly.';
+    const txt = document.getElementById(idTexto || 'atajoAutoEstado');
+    // Con el permiso a medias, si el enlace no llegó o ya se intentó dos veces sin éxito, se
+    // reinician los permisos para que Google los pida todos desde cero.
+    if(permisoBandeja && (!permisoBandeja.url || intentosAutorizar >= 2)){ reiniciarPermisos(txt); return; }
+    intentosAutorizar++;
+    window.open(urlAutorizacion(), '_blank', 'noopener');
+    txt.textContent = 'Elige la misma cuenta con la que conectaste Reckly, marca todas las casillas (o "Seleccionar todo") y toca "Continuar" o "Permitir". Si sale "Google no verificó esta app", toca "Configuración avanzada" › "Ir a Reckly" (es normal: la bandeja es tuya). Luego vuelve a Reckly.';
+    vigilarAutorizacion();
+  }
+  async function reiniciarPermisos(txt){
+    if(!confirm('Google sigue sin dar el permiso. ¿Reiniciar los permisos de tu bandeja?\n\nNo se borra nada. Después tocas "Autorizar en Google" y apruebas todo de una vez; hasta entonces los botones rápidos no responden.')) return;
+    txt.textContent = 'Reiniciando los permisos…';
+    try{
+      await llamarBandeja({ accion: 'renovarPermisos' });
+      permisoBandeja = null; intentosAutorizar = 0;
+      settings.bandejaPorAutorizar = true; saveSettingsLS();
+      pintarAutorizacion(false);
+      txt.textContent = 'Listo. Ahora toca "🔑 Autorizar en Google" y aprueba todos los permisos.';
+    }catch(e){
+      logSecurityEvent('atajo_bandeja_error', 'permisos: ' + errorTexto(e));
+      txt.textContent = 'No se pudo reiniciar desde aquí. Entra a myaccount.google.com/connections, abre "Reckly · Bandeja de botones rápidos", toca "Eliminar todas las conexiones" y vuelve a tocar "Autorizar en Google".';
+    }
+  }
+  // De vuelta de Google se comprueba sola: al volver a la app y, por si el teléfono no avisa el
+  // regreso (pasa en iPhone), cada 6 segundos durante unos minutos.
+  let vigilante = null, revisandoAutorizacion = false;
+  function vigilarAutorizacion(){
+    clearInterval(vigilante);
+    let n = 0;
+    vigilante = setInterval(()=>{
+      if(++n > 50 || !faltaAutorizar()){ clearInterval(vigilante); return; }
+      if(document.visibilityState === 'visible') revisarAutorizacion(1);
+    }, 6000);
+  }
+  async function revisarAutorizacion(intentos){
+    if(revisandoAutorizacion) return false;
+    revisandoAutorizacion = true;
+    let ok = false;
+    try{ ok = await comprobarAutorizacionBandeja(intentos); }
+    finally{ revisandoAutorizacion = false; }
+    if(ok) clearInterval(vigilante);
+    if(ok || intentos > 1) pintarAutorizacion(ok);
+    return ok;
+  }
+  function pintarAutorizacion(ok){
+    const sigue = permisoBandeja ? 'Google todavía no da el permiso. Toca "Autorizar en Google" otra vez y revisa que todas las casillas queden marcadas.'
+      : 'Tu bandeja todavía no responde. Si ya autorizaste, espera unos segundos y toca "Autorizar en Google" otra vez.';
+    const abierta = id=>document.getElementById(id).classList.contains('show');
+    renderAtajoEstado();
+    pintarPillAtajo(); pintarPillAvisos();
+    if(abierta('overlayAtajo')) document.getElementById('atajoAutoEstado').textContent = ok ? '✅ Bandeja autorizada y funcionando.' : sigue;
+    if(abierta('overlayInicio') && document.getElementById('inicioPaso').textContent === 'autorizar'){
+      if(ok) pintarInicio('listo', '✅ Todo listo: tus botones rápidos y los intereses de cada noche están activos.');
+      else document.getElementById('inicioProgreso').textContent = sigue;
+    }
+    if(abierta('overlayAvisos')){ renderAvisos(); if(!ok && estadoAvisos() === 'autorizar') document.getElementById('avisosEstado').textContent = '⚠️ ' + sigue; }
+    if(ok) showToast('✅ Permisos listos');
   }
 
   // ---------- Configuración inicial (al conectar Google Drive por primera vez) ----------
@@ -3675,10 +3815,10 @@ function salida_(obj) {
         if(res.autorizar){
           let abierta = false;
           try{
-            if(ventana && !ventana.closed && ATAJO_URL_RE.test(settings.atajoUrl || '')){ ventana.location.href = conSelectorDeCuenta(settings.atajoUrl); abierta = true; }
+            if(ventana && !ventana.closed && ATAJO_URL_RE.test(settings.atajoUrl || '')){ ventana.location.href = urlAutorizacion(); intentosAutorizar++; abierta = true; vigilarAutorizacion(); }
           }catch(e){}
           if(abierta){
-            pintarInicio('autorizar', 'Se abrió la ventana de Google: elige tu cuenta y toca \"Permitir\". Si sale \"Google no verificó esta app\", toca \"Configuración avanzada\" › \"Ir a Reckly\" (es normal: la bandeja es tuya). Luego vuelve a Reckly. Si no la ves, toca el botón.');
+            pintarInicio('autorizar', 'Se abrió la ventana de Google: elige tu cuenta, marca todas las casillas y toca \"Continuar\". Si sale \"Google no verificó esta app\", toca \"Configuración avanzada\" › \"Ir a Reckly\" (es normal: la bandeja es tuya). Luego vuelve a Reckly. Si no la ves, toca el botón.');
           } else {
             cerrarVentana(ventana);
             pintarInicio('autorizar', 'Falta un último toque: Google pide que apruebes los permisos de tu bandeja (escribir los intereses en tu hoja, ejecutarse sola cada día y enviar tus notificaciones). Es una sola vez.');
@@ -3749,15 +3889,25 @@ function salida_(obj) {
     if(paso !== 'listo') showToast('Puedes terminar cuando quieras en Ajustes › ⚡ Botones rápidos');
   };
   // ¿Ya está autorizada? Si responde, se quita el aviso y se envían los saldos de hoy.
-  async function comprobarAutorizacionBandeja(){
+  async function comprobarAutorizacionBandeja(intentos){
     if(!atajoConfigurado()) return false;
-    const j = await bandejaResponde(4); // Google tarda unos segundos en aplicar la autorización
+    let j = null;
+    for(let i = 0; i < (intentos || 4); i++){ // Google tarda unos segundos en aplicar la autorización
+      if(i) await espera(2500);
+      j = await bandejaResponde(1);
+      if(!j) continue;
+      leerPermisoBandeja(j);
+      if(!permisoBandeja) break;
+    }
     if(!j) return false;
     bandejaVersionVista = Number(j.version) || 1;
-    pintarPillAtajo();
     leerEstadoNocturno(j);
     if(settings.bandejaPorAutorizar){ settings.bandejaPorAutorizar = false; saveSettingsLS(); }
-    sincronizarCuentasBandeja(true).then(()=>sincronizarRendBandeja(true)).then(()=>sincronizarAvisos(true)).catch(falloAvisos);
+    pintarPillAtajo();
+    if(permisoBandeja) return false;
+    // Con todo aprobado: se envían los datos y, si los avisos están activos, uno de prueba.
+    sincronizarCuentasBandeja(true).then(()=>sincronizarRendBandeja(true)).then(()=>sincronizarAvisos(true))
+      .then(enviado=>{ if(enviado) return enviarPrueba(); }).catch(falloAvisos);
     return true;
   }
   // Al abrir: si Android cerró Reckly mientras se encendía el interruptor, se retoma.
@@ -3769,7 +3919,7 @@ function salida_(obj) {
 
   document.getElementById('btnAtajoAuto').onclick = ()=>{
     // Bandeja publicada pero sin autorizar: el botón es "Autorizar en Google".
-    if(settings.bandejaPorAutorizar && atajoConfigurado()){ abrirAutorizacionBandeja(); return; }
+    if(faltaAutorizar() && atajoConfigurado()){ abrirAutorizacionBandeja(); return; }
     // El permiso se pide dentro del toque (si no, el navegador bloquea la ventana de Google).
     const tokenP = pedirTokenScript();
     const btn = document.getElementById('btnAtajoAuto');
@@ -3894,12 +4044,17 @@ function salida_(obj) {
     try{
       const j = await llamarBandeja({accion:'leer'});
       bandejaVersionVista = Number(j.version) || 1;
-    pintarPillAtajo();
+      leerPermisoBandeja(j);
       if(bandejaVersionVista < BANDEJA_VERSION && !avisoVersionBandeja){
         avisoVersionBandeja = true;
         setTimeout(()=>showToast('⚡ Tu bandeja tiene una mejora: entra a Ajustes › ⚡ Botones rápidos y toca "Actualizar mi bandeja"'), 2600);
       }
       if(settings.bandejaPorAutorizar){ settings.bandejaPorAutorizar = false; saveSettingsLS(); }
+      pintarPillAtajo(); pintarPillAvisos();
+      if(permisoBandeja && !avisoAutorizarBandeja){
+        avisoAutorizarBandeja = true;
+        setTimeout(()=>showToast('🔔 Falta un permiso de Google para que te lleguen los avisos: entra a Ajustes › Notificaciones'), 2600);
+      }
       leerEstadoNocturno(j);
       if(bandejaVersionVista >= 3) sincronizarCuentasBandeja(false).then(()=>sincronizarRendBandeja(false)).then(()=>sincronizarAvisos(false, j.avisos)).catch(falloAvisos);
       const lista = Array.isArray(j.movimientos) ? j.movimientos.slice(0, 500) : [];
@@ -3954,28 +4109,18 @@ function salida_(obj) {
   document.addEventListener('visibilitychange', ()=>{
     if(document.visibilityState !== 'visible') return;
     // De vuelta de autorizar la bandeja en Google: se comprueba sola.
-    if(settings.bandejaPorAutorizar && document.getElementById('overlayAtajo').classList.contains('show')){
-      const estado = document.getElementById('atajoAutoEstado');
-      estado.textContent = 'Comprobando…';
-      setTimeout(()=>comprobarAutorizacionBandeja().then(ok=>{
-        renderAtajoEstado();
-        document.getElementById('atajoAutoEstado').textContent = ok
-          ? '✅ Bandeja autorizada y funcionando.'
-          : 'Tu bandeja todavía no responde. Si ya autorizaste, espera unos segundos y toca "Autorizar en Google" otra vez.';
-        if(ok) showToast('✅ Bandeja lista');
-      }), 1200);
+    const abiertaConTexto = [['overlayAtajo', 'atajoAutoEstado'], ['overlayAvisos', 'avisosEstado']].find(x=>document.getElementById(x[0]).classList.contains('show'));
+    if(faltaAutorizar() && atajoConfigurado() && abiertaConTexto){
+      if(intentosAutorizar || settings.bandejaPorAutorizar) document.getElementById(abiertaConTexto[1]).textContent = 'Comprobando…';
+      setTimeout(()=>revisarAutorizacion(4), 1200);
       return;
     }
     // Lo mismo desde la configuración inicial.
     if(document.getElementById('overlayInicio').classList.contains('show')){
       const paso = document.getElementById('inicioPaso').textContent;
-      if(paso === 'autorizar' && settings.bandejaPorAutorizar){
+      if(paso === 'autorizar' && faltaAutorizar()){
         document.getElementById('inicioProgreso').textContent = 'Comprobando…';
-        setTimeout(()=>comprobarAutorizacionBandeja().then(ok=>{
-          renderAtajoEstado();
-          if(ok) pintarInicio('listo', '✅ Todo listo: tus botones rápidos y los intereses de cada noche están activos.');
-          else document.getElementById('inicioProgreso').textContent = 'Tu bandeja todavía no responde. Si ya autorizaste, espera unos segundos y toca "Autorizar en Google" otra vez.';
-        }), 1200);
+        setTimeout(()=>revisarAutorizacion(4), 1200);
         return;
       }
       // De vuelta del interruptor de la API: queda un solo botón, Continuar, que crea la
@@ -4243,12 +4388,13 @@ function salida_(obj) {
   function renderAtajoEstado(){
     const est = document.getElementById('atajoEstado');
     const conectado = atajoConfigurado();
-    const porAutorizar = conectado && !!settings.bandejaPorAutorizar;
+    const porAutorizar = conectado && faltaAutorizar();
     const listo = conectado && !porAutorizar;
     est.className = 'atajo-estado' + (listo ? ' on' : '');
     const noche = listo ? textoNocturno() : '';
     est.textContent = porAutorizar
-      ? '⚠️ Falta autorizar tu bandeja en Google (paso 1). Mientras tanto, los botones rápidos no funcionan.'
+      ? (settings.bandejaPorAutorizar ? '⚠️ Falta autorizar tu bandeja en Google (paso 1). Mientras tanto, los botones rápidos no funcionan.'
+        : '⚠️ Falta aprobar un permiso en Google (paso 1). Tus botones funcionan, pero no te llegan las notificaciones.')
       : conectado
         ? '✅ Bandeja lista. Reckly la revisa cada vez que la abres.' + (noche ? '\n' + noche : '')
         : 'Empieza por el paso 1. Después solo te faltan los pasos 2 y 3.';
@@ -4284,7 +4430,7 @@ function salida_(obj) {
       btn.textContent = '🔄 Actualizar mi bandeja';
     } else if(porAutorizar){
       titulo.textContent = 'Autoriza tu bandeja';
-      txt.textContent = 'Falta un permiso en Google para que tu bandeja funcione.';
+      txt.textContent = settings.bandejaPorAutorizar ? 'Falta un permiso en Google para que tu bandeja funcione.' : 'Falta aprobar un permiso en Google para que te lleguen las notificaciones.';
       btn.textContent = '🔑 Autorizar en Google';
     } else if(conectado){
       titulo.textContent = 'Bandeja activa';
@@ -4390,7 +4536,7 @@ function salida_(obj) {
     settings.atajoClaveApp = '';
     settings.atajoCuentasHash = '';
     settings.rendHash = '';
-    settings.bandejaPorAutorizar = false;
+    settings.bandejaPorAutorizar = false; permisoBandeja = null; clearInterval(vigilante);
     bandejaNocturnoVista = false; bandejaRendInfo = null;
     saveSettingsLS();
     renderAtajoEstado();

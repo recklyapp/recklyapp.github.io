@@ -322,7 +322,7 @@ Controles:
 - **Desactivar los botones rápidos** llama a `desactivar` (v10), que borra el estado y el activador. Después Reckly olvida la URL y las claves.
 - **Cambiar los saldos exige la clave de la app** (v10). Antes bastaba la del atajo para hacer que la bandeja escribiera saldos falsos en **Saldos**.
 
-### 9.7 Notificaciones (desde la build 2026-12-28-60; bandeja v13)
+### 9.7 Notificaciones (desde la build 2026-12-28-60; bandeja v14)
 
 Avisos opcionales: un recordatorio cada noche, el día del reporte y la fecha límite de pago de las tarjetas. Apagados por defecto. Código: `avisos.js` (teléfono y parte de la bandeja) y `sw.js`.
 
@@ -331,7 +331,8 @@ Avisos opcionales: un recordatorio cada noche, el día del reporte y la fecha l�
 - **Qué guarda la bandeja por teléfono** (`aviso_<id>`): dirección de la suscripción, llaves VAPID, zona horaria, si quiere el recordatorio, día del reporte, días de pago y textos cifrados. Máximo 6 teléfonos. Se borra al desactivar los avisos, al desactivar los botones rápidos y cuando el servicio responde 404 o 410.
 - **La llave VAPID privada** solo sirve para firmar envíos a esa suscripción. Está en la bandeja y en `localStorage` (`reckly-avisos`), y no entra en las copias de seguridad.
 - **Permiso nuevo `script.external_request`**: es amplio (cualquier URL), así que el código lo limita con una lista cerrada de hosts en HTTPS (`fcm.googleapis.com`, `jmt17.google.com`, `*.push.apple.com`, `updates.push.services.mozilla.com`, `*.notify.windows.com`), validada al guardar y otra vez al enviar. Así la bandeja no sirve para atacar otros sitios (SSRF).
-- **Mínimo privilegio:** `guardarAviso`, `quitarAviso` y `probarAviso` exigen la clave de la app. La del atajo no puede usarlas.
+- **Permisos incompletos (bandeja v14):** al publicar una versión con un permiso nuevo, Google no lo pide y deja la bandeja con los que ya tenía. La respuesta de `leer` (solo con la clave de la app) dice si falta alguno y trae el enlace oficial de autorización; Reckly solo abre enlaces HTTPS de `script.google.com` o `accounts.google.com`. El GET público dice únicamente que falta un permiso, sin entregar el enlace. `renovarPermisos` (solo la clave de la app, con confirmación) olvida la autorización para pedirla completa: no concede nada.
+- **Mínimo privilegio:** `guardarAviso`, `quitarAviso`, `probarAviso` y `renovarPermisos` exigen la clave de la app. La del atajo no puede usarlas.
 - **Firma ES256 propia:** Apps Script no ofrece ECDSA. Se implementa con aritmética de Montgomery y `k` determinista (RFC 6979), sin depender de un generador aleatorio. Comprobada con el vector oficial del RFC y con OpenSSL. No es de tiempo constante; se acepta porque firma en la cuenta del usuario, nadie más puede medirla con precisión y la llave solo protege sus propios avisos. La credencial vence a las 12 horas y no lleva correo: identifica a `https://recklyapp.github.io/`.
 - **Sin spam por diseño:** como máximo un recordatorio por noche, un aviso de pago hacia las 5 p. m. y uno del reporte en la mañana. La hora del recordatorio se sortea cada día entre las 7 y las 10 p. m. (un activador de una sola vez, con otro de respaldo). La bandeja anota la fecha antes de enviar y no lo envía fuera de esa franja.
 - **Permiso:** Reckly muestra su propia explicación una sola vez, al abrir la app instalada, y pide el permiso del sistema solo si el usuario toca «Activar notificaciones».

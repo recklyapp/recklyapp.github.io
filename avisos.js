@@ -282,19 +282,25 @@ function revisarAviso_(a, ahora) {
   const est = estadoAviso_(a.id), salen = [];
   if (min >= 420 && min < 780 && est.m !== hoy) {          // reporte: en la mañana
     est.m = hoy;
-    if (a.r && tocaAvisoReckly(a.r.d, hoy, a.r.q)) salen.push([a.r.b, 43200]);
+    if (a.r && tocaAvisoReckly(a.r.d, hoy, a.r.q)) salen.push(['m', a.r.b, 43200]);
   }
   if (min >= 990 && min < 1260 && est.t !== hoy) {         // fecha límite de pago: hacia las 5 p. m.
     est.t = hoy;
-    a.t.forEach(function (x) { if (tocaAvisoReckly(x.d, hoy)) salen.push([x.b, 21600]); });
+    a.t.forEach(function (x) { if (tocaAvisoReckly(x.d, hoy)) salen.push(['t', x.b, 21600]); });
   }
   // Recordatorio: a la hora sorteada (o en el respaldo). Si el teléfono está apagado, vence a las 10 p. m.
   const yaToca = est.pd === hoy && ahora.getTime() >= est.p - 960000;
-  if (a.h && min >= 1140 && min < 1320 && est.n !== hoy && (yaToca || min >= 1270)) { est.n = hoy; salen.push([a.n, Math.max(900, (1320 - min) * 60)]); }
+  if (a.h && min >= 1140 && min < 1320 && est.n !== hoy && (yaToca || min >= 1270)) { est.n = hoy; salen.push(['n', a.n, Math.max(900, (1320 - min) * 60)]); }
   if (!salen.length) return false;
-  guardarEstadoAviso_(a.id, est);     // antes de enviar: si algo falla, no se repite
-  let fuera = false;
-  salen.forEach(function (s) { if (!fuera && enviarAviso_(a, s[0], s[1], est)) fuera = true; });
+  guardarEstadoAviso_(a.id, est);     // antes de enviar: si Google corta la ejecución, no se repite
+  let fuera = false, repetir = false;
+  salen.forEach(function (s) {
+    if (fuera) return;
+    if (enviarAviso_(a, s[1], s[2], est)) { fuera = true; return; }
+    // No salió (sin permiso, sin red o servicio caído): queda para el siguiente activador del día.
+    if (!est.c || est.c === 429 || est.c >= 500) { delete est[s[0]]; repetir = true; }
+  });
+  if (repetir && !fuera) guardarEstadoAviso_(a.id, est);
   return fuera;
 }
 // Botón "Enviar una de prueba" de Reckly.
@@ -303,6 +309,8 @@ function probarAviso_(p) {
   if (!a || !a.z) return salida_({ ok: false, error: 'Este teléfono no tiene notificaciones activas' });
   const est = estadoAviso_(a.id), fuera = enviarAviso_(a, a.z, 600, est);
   if (fuera) return salida_({ ok: false, error: 'La suscripción de este teléfono venció' });
+  if (!est.c && sinPermiso_(est.x)) return salida_({ ok: false, error: 'Falta un permiso de Google para enviar los avisos' });
+  if (!est.c) return salida_({ ok: false, error: 'No se pudo enviar: ' + est.x });
   if (est.c < 200 || est.c > 299) return salida_({ ok: false, error: 'El servicio de notificaciones respondió ' + est.c + (est.x ? ': ' + est.x : '') });
   return salida_({ ok: true });
 }
@@ -315,7 +323,17 @@ function enviarAviso_(a, cuerpo, segundos, est) {
     const opciones = { method: 'post', contentType: 'application/octet-stream', payload: deB64_(cuerpo), muteHttpExceptions: true, followRedirects: false,
       headers: { 'Content-Encoding': 'aes128gcm', TTL: String(segundos), Urgency: 'high', Authorization: 'vapid t=' + jwtAviso_(a) + ', k=' + a.k } };
     for (let i = 0; i < 2; i++) {
-      const r = UrlFetchApp.fetch(a.e, opciones);
+      let r;
+      try { r = UrlFetchApp.fetch(a.e, opciones); }
+      catch (err) {
+        if (i || sinPermiso_(err)) throw err;
+        const m = String((err && err.message) || err);
+        if (/Urgency/i.test(m)) delete opciones.headers.Urgency;
+        // Si Google no admite la cabecera del cifrado, sale sin texto: el teléfono muestra uno general.
+        else if (/header|encabezado|cabecera|Content-Encoding/i.test(m)) { delete opciones.headers['Content-Encoding']; delete opciones.payload; delete opciones.contentType; }
+        else Utilities.sleep(2000);
+        continue;
+      }
       est.c = r.getResponseCode();
       if (est.c < 200 || est.c > 299) est.x = texto_(r.getContentText(), 120);
       if (est.c !== 429 && est.c < 500) break;
